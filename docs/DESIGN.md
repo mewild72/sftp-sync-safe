@@ -88,6 +88,14 @@ Download Project uses the compare rules (no syncOption). Compare Project shows t
 - After each successful transfer: stat both sides, write a FileRecord (StateStore), append HistoryEntry.
 - Deletes: remote remove / local unlink (to OS trash is UI's job, not here); record deleted.
 
+## Speed (ConcurrencyTuner)
+- One tuner per profile, this session only, shared by that profile's queues. Starts at cfg.concurrency (the cap).
+- A busy-server refusal (isServerBusy: UNKNOWN code with Failure / too many / channel open / 421...) halves the level
+  at once and lowers the cap for the session; the job goes back to the front of the queue once, then fails normally.
+- While every slot is busy and files are waiting, files/second is measured over a window at the current level and at
+  the other level (half, or double up to the cap); the other level is kept only if more than 10% faster. Files that
+  started at the previous level are not counted. Re-checked every 150 counted files.
+
 ## Queue (TransferQueue)
 - One queue per profileKey. add(jobs) dedupes by (kind, rel) while waiting. Order: mkdir* first, then transfers,
   deletes last. Up to cfg.concurrency at once. Progress events {done, total, failed, current}. cancel() drops waiting

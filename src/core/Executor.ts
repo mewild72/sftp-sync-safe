@@ -18,8 +18,10 @@ import {
 } from '../types';
 import { normalizeRel, toLocal, toRemote } from './paths';
 import { sha256File } from './hash';
+import { isServerBusy } from '../remote/errors';
 
-export type JobResult = 'ok' | 'skipped' | 'failed';
+/** 'busy': the server refused for load; the queue retries it once with fewer files at once. */
+export type JobResult = 'ok' | 'skipped' | 'failed' | 'busy';
 
 export interface ExecutorJob {
   kind: ActionKind;
@@ -34,6 +36,8 @@ export interface ExecutorOptions {
   force?: boolean;
   /** Git commit written to history (deploys). */
   commit?: string;
+  /** First try: report a busy-server refusal as 'busy' (no history line) so the queue can retry it. */
+  retryIfBusy?: boolean;
 }
 
 export interface ExecutorDeps {
@@ -51,7 +55,7 @@ export interface ExecutorDeps {
 
 /** Outcome of one job before it is logged; message is plain words. */
 interface Outcome {
-  result: JobResult;
+  result: Exclude<JobResult, 'busy'>;
   message?: string;
 }
 
@@ -139,6 +143,10 @@ export class Executor {
       outcome = await this.dispatch(job.kind, rel, opts, job.remoteMissing === true);
     } catch (err) {
       if (codeOf(err) === 'CANCELLED') throw err;
+      if (opts.retryIfBusy && isServerBusy(err)) {
+        this.deps.logger.info(`Server busy on ${rel}; will retry with fewer files at once.`);
+        return 'busy';
+      }
       const where = err instanceof JobError ? err.where : this.defaultWhere(job.kind, rel);
       const reason = err instanceof JobError ? err.reason : plainReason(err);
       outcome = { result: 'failed', message: `${VERB[job.kind]} failed: ${reason} on ${where}` };

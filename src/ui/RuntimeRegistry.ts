@@ -3,6 +3,7 @@ import type { Connection, ConflictResolver, HistoryLog, Logger, QueueProgress, R
 import { ConfigLoader } from '../config/ConfigLoader';
 import { Executor, type JobResult } from '../core/Executor';
 import { TransferQueue } from '../core/TransferQueue';
+import { ConcurrencyTuner } from '../core/ConcurrencyTuner';
 import { IgnoreRules } from '../core/ignore';
 import { measureClockOffset } from '../core/clock';
 import { sha256File } from '../core/hash';
@@ -38,6 +39,8 @@ export class ProfileRuntime {
   readonly editorKey: string;
   private readonly editorExecutor: Executor;
   private readonly editorContent = new Map<string, string>();
+  /** Files at once for this profile; adjusts to the server, for this session only. Shared by its queues. */
+  private tuner?: ConcurrencyTuner;
   private rulesP?: Promise<Rules>;
   private offsetP?: Promise<number>;
 
@@ -76,7 +79,12 @@ export class ProfileRuntime {
    */
   makeQueue(contentFor?: (rel: string) => Promise<string | undefined>): TransferQueue {
     const exec = contentFor ? this.makeExecutor(contentFor) : this.executor;
-    const q = new TransferQueue(exec, this.cfg.concurrency, this.deps.logger);
+    this.tuner ??= new ConcurrencyTuner({
+      max: this.cfg.concurrency,
+      label: this.cfg.profile ? `${this.cfg.name} (${this.cfg.profile})` : this.cfg.name,
+      logger: this.deps.logger,
+    });
+    const q = new TransferQueue(exec, this.cfg.concurrency, this.deps.logger, this.tuner);
     this.deps.track(this, q);
     return q;
   }

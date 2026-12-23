@@ -357,3 +357,16 @@ describe('Executor upload of new files', () => {
     expect(remote.get('/srv/site/deep/dir/n.php')).toBe('z');
   });
 });
+
+describe('Executor busy server', () => {
+  it('reports busy (no history line) when the queue allows a retry, failed otherwise', async () => {
+    await writeLocal('b.php', 'x');
+    remote.failOn.set('/srv/site/b.php', new RemoteError('UNKNOWN', 'Upload failed: the server refused (Failure) on /srv/site/b.php'));
+    const ex = make({ atomicUpload: false });
+    expect(await ex.run({ kind: 'upload', rel: 'b.php', source: 'sync' }, { retryIfBusy: true })).toBe('busy');
+    expect(history.entries).toHaveLength(0);
+    remote.failOn.set('/srv/site/b.php', new RemoteError('UNKNOWN', 'Upload failed: the server refused (Failure) on /srv/site/b.php'));
+    expect(await ex.run({ kind: 'upload', rel: 'b.php', source: 'sync' }, { retryIfBusy: false })).toBe('failed');
+    expect(history.entries.at(-1)?.result).toBe('failed');
+  });
+});
