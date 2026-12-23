@@ -82,6 +82,23 @@ describe('ConfigLoader', () => {
     await expect(loader.setActiveProfile(file, 0, 'nope')).rejects.toThrow(/does not exist/);
   });
 
+  it('resolveProfile applies one named profile without changing the remembered one', async () => {
+    const a = await workspace('a', '{"host": "h", "remotePath": "/base", "defaultProfile": "test", "profiles": {"test": {"remotePath": "/t"}, "live": {"remotePath": "/l", "live": true, "ignore": ["x"]}}}');
+    const mem = new MemoryProfiles();
+    const loader = new ConfigLoader([a], mem, new MemoryLogger());
+    await loader.load();
+    const file = path.join(a, '.vscode', 'sftp.json');
+    const live = loader.resolveProfile(file, 0, 'live');
+    expect(live.errors).toEqual([]);
+    expect(live.config).toMatchObject({ profile: 'live', remotePath: '/l', live: true });
+    expect(live.config?.ignore).toContain('x');
+    expect(loader.resolveProfile(file, 0, undefined).config?.remotePath).toBe('/base');
+    expect(loader.activeProfile(file, 0)).toBe('test');
+    expect(loader.configs[0].profile).toBe('test');
+    expect(mem.map.size).toBe(0);
+    expect(loader.resolveProfile(file, 5, 'live')).toEqual({ errors: [] });
+  });
+
   it('falls back to defaultProfile when the remembered one was removed', async () => {
     const a = await workspace('a', '{"host": "h", "defaultProfile": "test", "profiles": {"test": {}}}');
     const file = path.join(a, '.vscode', 'sftp.json');

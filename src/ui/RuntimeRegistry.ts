@@ -4,12 +4,15 @@ import { ConfigLoader } from '../config/ConfigLoader';
 import { Executor, type JobResult } from '../core/Executor';
 import { TransferQueue } from '../core/TransferQueue';
 import { ConcurrencyTuner } from '../core/ConcurrencyTuner';
+import { OutsideRootSaves } from '../core/OutsideRootSaves';
+import { RemotePermissions } from '../core/RemotePermissions';
 import { IgnoreRules } from '../core/ignore';
 import { measureClockOffset } from '../core/clock';
 import { sha256File } from '../core/hash';
-import { relFromRemote } from '../core/paths';
+import { joinRemote, relFromRemote } from '../core/paths';
 import type { LocalStores } from './LocalStores';
 import { profileIdOf } from './remoteUri';
+import { RemoteEntryProbe } from './RemoteEntryProbe';
 
 export type Rules = Awaited<ReturnType<typeof IgnoreRules.create>>;
 
@@ -37,6 +40,10 @@ export class ProfileRuntime {
   readonly executor: Executor;
   /** Records for remote-editor saves live under their own key so they never confuse project syncs. */
   readonly editorKey: string;
+  /** Remote-editor saves outside remotePath, with their own overwrite check. */
+  readonly outsideSaves: OutsideRootSaves;
+  /** filePerm / dirPerm for files and folders made outside the executor (Remote Explorer, sftp:// editor). */
+  readonly perms: RemotePermissions;
   private readonly editorExecutor: Executor;
   private readonly editorContent = new Map<string, string>();
   /** Files at once for this profile; adjusts to the server, for this session only. Shared by its queues. */
@@ -54,9 +61,11 @@ export class ProfileRuntime {
     this.key = ConfigLoader.profileKey(cfg);
     this.id = profileIdOf(this.key);
     this.editorKey = `${this.key}#editor`;
+    this.perms = new RemotePermissions(cfg, deps.logger);
     this.executor = this.makeExecutor();
     this.queue = this.makeQueue();
     this.editorExecutor = this.makeExecutor(async (rel) => this.editorContent.get(rel), this.editorKey);
+    this.outsideSaves = new OutsideRootSaves({ cfg, conn, conflicts: deps.conflicts, logger: deps.logger, perms: this.perms });
   }
 
   private makeExecutor(contentFor?: (rel: string) => Promise<string | undefined>, profileKey = this.key): Executor {
@@ -75,10 +84,11 @@ export class ProfileRuntime {
 
   /**
    * A separate queue whose uploads take content from contentFor (git deploys of committed files).
-   * Progress still shows in the status bar.
+   * Progress still shows in the status bar. profileKey: where its records go (Upload Here uses editorKey, so
+   * files picked from outside the project never stand for the project's own copy in later compares).
    */
-  makeQueue(contentFor?: (rel: string) => Promise<string | undefined>): TransferQueue {
-    const exec = contentFor ? this.makeExecutor(contentFor) : this.executor;
+  makeQueue(contentFor?: (rel: string) => Promise<string | undefined>, profileKey = this.key): TransferQueue {
+    const exec = contentFor ? this.makeExecutor(contentFor, profileKey) : this.executor;
     this.tuner ??= new ConcurrencyTuner({
       max: this.cfg.concurrency,
       label: this.cfg.profile ? `${this.cfg.name} (${this.cfg.profile})` : this.cfg.name,
@@ -140,8 +150,19 @@ export class ProfileRuntime {
   /**
    * Deletes a server file (through the executor when under remotePath, so the record goes too)
    * or a whole folder (directly: the executor only removes empty folders).
+   * A link is only ever unlinked: callers may have used a stat, which follows links, so a folder is
+   * checked again in its parent listing. Never deletes remotePath itself or the server root.
    */
   async deleteRemote(remotePath: string, isDir: boolean): Promise<JobResult> {
+    const target = joinRemote(remotePath);
+    if (target === '/' || target === joinRemote(this.cfg.remotePath)) {
+      throw new Error(`Won't delete ${target}: it is the top folder of "${this.cfg.profile ?? this.cfg.name}" (remotePath).`);
+    }
+    if (isDir && (await this.conn.run((rfs) => RemoteEntryProbe.ownType(rfs, target))) === 'symlink') {
+      this.deps.logger.info(`${target} is a link: removing only the link, not the folder it points to.`);
+      isDir = false;
+    }
+    remotePath = target;
     const rel = relFromRemote(this.cfg, remotePath);
     if (rel && !isDir) {
       const r = await this.executor.run({ kind: 'deleteRemote', rel, source: 'editor' });
@@ -164,7 +185,7 @@ export interface RegistryDeps {
 }
 
 /** queueId tells apart a profile's main queue and its deploy queues. */
-type ProgressListener = (rt: ProfileRuntime, p: QueueProgress, queueId: string) => void;
+type ProgressListener = (rt: ProfileRuntime, p: QueueProgress, queueId: string, queue: TransferQueue) => void;
 
 /** One ProfileRuntime per profile key, created lazily and cached; rebuilt when its config changes. */
 export class RuntimeRegistry {
@@ -175,6 +196,7 @@ export class RuntimeRegistry {
   private readonly queues = new Map<TransferQueue, ProfileRuntime>();
   private readonly busy = new Set<TransferQueue>();
   private queueCount = 0;
+  private paused = false;
 
   constructor(private readonly deps: RegistryDeps) {}
 
@@ -220,6 +242,29 @@ export class RuntimeRegistry {
     return this.busy.size > 0;
   }
 
+  /** True while transfers are paused (every profile: the status bar shows them all as one). */
+  get isPaused(): boolean {
+    return this.paused;
+  }
+
+  /** Pauses every queue; queues made while paused (deploys) start paused too. */
+  pauseAll(): void {
+    this.paused = true;
+    for (const q of this.queues.keys()) q.pause();
+  }
+
+  resumeAll(): void {
+    this.paused = false;
+    for (const q of this.queues.keys()) q.resume();
+  }
+
+  /** Files waiting (not yet started) in every queue. */
+  get waitingCount(): number {
+    let n = 0;
+    for (const q of this.queues.keys()) n += Math.max(0, q.pending.length - q.runningCount);
+    return n;
+  }
+
   onProgress(listener: ProgressListener): () => void {
     this.progressListeners.add(listener);
     return () => this.progressListeners.delete(listener);
@@ -233,9 +278,10 @@ export class RuntimeRegistry {
 
   private track(rt: ProfileRuntime, queue: TransferQueue): void {
     this.queues.set(queue, rt);
+    if (this.paused) queue.pause();
     const queueId = `${rt.key}#q${++this.queueCount}`;
     queue.onProgress((p) => {
-      for (const l of this.progressListeners) l(rt, p, queueId);
+      for (const l of this.progressListeners) l(rt, p, queueId, queue);
       if (p.done >= p.total) {
         this.busy.delete(queue);
         // Deploy queues are single-use: forget them once done, unless it's the profile's own queue.

@@ -2,7 +2,7 @@
   "name": "sftp-sync-safe",
   "displayName": "SFTP Sync Safe",
   "description": "SFTP/FTP upload, download, sync and git deploy with previews, overwrite checks and a live-site guard.",
-  "version": "2.0.4",
+  "version": "2.1.0",
   "publisher": "local",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -34,6 +34,7 @@
     "test": "vitest run",
     "test:unit": "vitest run test/unit",
     "test:integration": "vitest run test/integration",
+    "test:vscode": "node esbuild.mjs && node test/vscode/build.mjs && node out/test/vscode/runTests.js",
     "package": "npm run typecheck && npm test && npm run build -- --production && vsce package --no-dependencies --allow-missing-repository"
   },
   "contributes": {
@@ -149,11 +150,6 @@
         "category": "SFTP"
       },
       {
-        "command": "sftpSafe.forgetHostKey",
-        "title": "Forget Server Identity",
-        "category": "SFTP"
-      },
-      {
         "command": "sftpSafe.migrateSecrets",
         "title": "Move Passwords to Secure Storage",
         "category": "SFTP"
@@ -168,6 +164,24 @@
         "title": "Cancel Waiting Transfers",
         "category": "SFTP",
         "icon": "$(stop)"
+      },
+      {
+        "command": "sftpSafe.pauseTransfers",
+        "title": "Pause Transfers",
+        "category": "SFTP",
+        "icon": "$(debug-pause)"
+      },
+      {
+        "command": "sftpSafe.resumeTransfers",
+        "title": "Resume Transfers",
+        "category": "SFTP",
+        "icon": "$(debug-continue)"
+      },
+      {
+        "command": "sftpSafe.uploadToAllProfiles",
+        "title": "Upload to All Profiles",
+        "category": "SFTP",
+        "icon": "$(cloud-upload)"
       },
       {
         "command": "sftpSafe.showHistory",
@@ -194,13 +208,13 @@
       },
       {
         "command": "sftpSafe.remoteExplorer.openRemote",
-        "title": "Open Server File",
+        "title": "Open (editable)",
         "category": "SFTP",
         "icon": "$(go-to-file)"
       },
       {
         "command": "sftpSafe.remoteExplorer.editInLocal",
-        "title": "Download and Edit Local Copy",
+        "title": "Edit in Local",
         "category": "SFTP",
         "icon": "$(edit)"
       },
@@ -212,7 +226,7 @@
       },
       {
         "command": "sftpSafe.remoteExplorer.delete",
-        "title": "Delete on Server",
+        "title": "Delete on Server...",
         "category": "SFTP",
         "icon": "$(trash)"
       },
@@ -227,6 +241,99 @@
         "title": "New Folder on Server",
         "category": "SFTP",
         "icon": "$(new-folder)"
+      },
+      {
+        "command": "sftpSafe.compareWithRemote",
+        "title": "Compare with Remote",
+        "category": "SFTP"
+      },
+      {
+        "command": "sftpSafe.compare.refresh",
+        "title": "Compare Again",
+        "category": "SFTP",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "sftpSafe.compare.clear",
+        "title": "Clear Compare Results",
+        "category": "SFTP",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "sftpSafe.compare.open",
+        "title": "Open",
+        "category": "SFTP"
+      },
+      {
+        "command": "sftpSafe.compare.diff",
+        "title": "Show Diff",
+        "category": "SFTP",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "sftpSafe.compare.download",
+        "title": "Download",
+        "category": "SFTP",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "sftpSafe.compare.upload",
+        "title": "Upload",
+        "category": "SFTP",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "sftpSafe.compare.deleteRemote",
+        "title": "Delete on Server",
+        "category": "SFTP",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "sftpSafe.compare.deleteLocal",
+        "title": "Delete Local Copy",
+        "category": "SFTP",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "sftpSafe.forgetHostKey",
+        "title": "Forget Server Identity",
+        "category": "SFTP"
+      },
+      {
+        "command": "sftpSafe.remoteExplorer.downloadSelected",
+        "title": "Download Selected",
+        "category": "SFTP",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "sftpSafe.remoteExplorer.deleteSelected",
+        "title": "Delete Selected on Server...",
+        "category": "SFTP",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "sftpSafe.remoteExplorer.diffWithLocal",
+        "title": "Diff with Local",
+        "category": "SFTP",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "sftpSafe.remoteExplorer.compareWithLocal",
+        "title": "Compare with Local",
+        "category": "SFTP",
+        "icon": "$(compare-changes)"
+      },
+      {
+        "command": "sftpSafe.remoteExplorer.uploadHere",
+        "title": "Upload Here...",
+        "category": "SFTP",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "sftpSafe.revealInRemote",
+        "title": "Reveal in Remote Explorer",
+        "category": "SFTP",
+        "icon": "$(remote-explorer)"
       }
     ],
     "menus": {
@@ -270,6 +377,70 @@
         {
           "command": "sftpSafe.download",
           "when": "sftpSafe.hasConfig"
+        },
+        {
+          "command": "sftpSafe.uploadToAllProfiles",
+          "when": "sftpSafe.hasConfig"
+        },
+        {
+          "command": "sftpSafe.compare.open",
+          "when": "false"
+        },
+        {
+          "command": "sftpSafe.compare.diff",
+          "when": "false"
+        },
+        {
+          "command": "sftpSafe.compare.download",
+          "when": "false"
+        },
+        {
+          "command": "sftpSafe.compare.upload",
+          "when": "false"
+        },
+        {
+          "command": "sftpSafe.compare.deleteRemote",
+          "when": "false"
+        },
+        {
+          "command": "sftpSafe.compare.deleteLocal",
+          "when": "false"
+        },
+        {
+          "command": "sftpSafe.compare.refresh",
+          "when": "sftpSafe.hasCompare"
+        },
+        {
+          "command": "sftpSafe.compare.clear",
+          "when": "sftpSafe.hasCompare"
+        },
+        {
+          "command": "sftpSafe.compareWithRemote",
+          "when": "sftpSafe.hasConfig"
+        },
+        {
+          "command": "sftpSafe.remoteExplorer.downloadSelected",
+          "when": "false"
+        },
+        {
+          "command": "sftpSafe.remoteExplorer.deleteSelected",
+          "when": "false"
+        },
+        {
+          "command": "sftpSafe.remoteExplorer.diffWithLocal",
+          "when": "false"
+        },
+        {
+          "command": "sftpSafe.remoteExplorer.compareWithLocal",
+          "when": "false"
+        },
+        {
+          "command": "sftpSafe.remoteExplorer.uploadHere",
+          "when": "false"
+        },
+        {
+          "command": "sftpSafe.revealInRemote",
+          "when": "sftpSafe.hasConfig"
         }
       ],
       "explorer/context": [
@@ -287,6 +458,21 @@
           "command": "sftpSafe.diffWithRemote",
           "when": "sftpSafe.hasConfig && !explorerResourceIsFolder",
           "group": "sftpSafe@3"
+        },
+        {
+          "command": "sftpSafe.uploadToAllProfiles",
+          "when": "sftpSafe.hasConfig",
+          "group": "sftpSafe@4"
+        },
+        {
+          "command": "sftpSafe.compareWithRemote",
+          "when": "sftpSafe.hasConfig",
+          "group": "sftpSafe@4"
+        },
+        {
+          "command": "sftpSafe.revealInRemote",
+          "when": "sftpSafe.hasConfig",
+          "group": "sftpSafe@4"
         }
       ],
       "editor/title/context": [
@@ -304,6 +490,11 @@
           "command": "sftpSafe.diffWithRemote",
           "when": "sftpSafe.hasConfig && resourceScheme == file",
           "group": "sftpSafe@3"
+        },
+        {
+          "command": "sftpSafe.revealInRemote",
+          "when": "sftpSafe.hasConfig && resourceScheme == file",
+          "group": "sftpSafe@4"
         }
       ],
       "editor/context": [
@@ -333,42 +524,127 @@
           "command": "sftpSafe.history.refresh",
           "when": "view == sftpSafe.history",
           "group": "navigation"
+        },
+        {
+          "command": "sftpSafe.compare.refresh",
+          "when": "view == sftpSafe.compare && sftpSafe.hasCompare",
+          "group": "navigation@1"
+        },
+        {
+          "command": "sftpSafe.compare.clear",
+          "when": "view == sftpSafe.compare && sftpSafe.hasCompare",
+          "group": "navigation@2"
         }
       ],
       "view/item/context": [
-        {
-          "command": "sftpSafe.remoteExplorer.editInLocal",
-          "when": "view == sftpSafe.remoteExplorer && viewItem == sftpSafe.file",
-          "group": "1_open@1"
-        },
-        {
-          "command": "sftpSafe.remoteExplorer.openRemote",
-          "when": "view == sftpSafe.remoteExplorer && viewItem == sftpSafe.file",
-          "group": "1_open@2"
-        },
-        {
-          "command": "sftpSafe.remoteExplorer.download",
-          "when": "view == sftpSafe.remoteExplorer && viewItem =~ /^sftpSafe\\.(file|dir)$/",
-          "group": "2_transfer@1"
-        },
-        {
-          "command": "sftpSafe.remoteExplorer.newFile",
-          "when": "view == sftpSafe.remoteExplorer && viewItem =~ /^sftpSafe\\.(dir|root)$/",
-          "group": "3_new@1"
-        },
-        {
-          "command": "sftpSafe.remoteExplorer.newFolder",
-          "when": "view == sftpSafe.remoteExplorer && viewItem =~ /^sftpSafe\\.(dir|root)$/",
-          "group": "3_new@2"
-        },
         {
           "command": "sftpSafe.remoteExplorer.refresh",
           "when": "view == sftpSafe.remoteExplorer && viewItem =~ /^sftpSafe\\.(dir|root)$/",
           "group": "inline"
         },
         {
+          "command": "sftpSafe.compare.diff",
+          "when": "view == sftpSafe.compare && viewItem =~ /[|]i:diff[|]/",
+          "group": "inline@1"
+        },
+        {
+          "command": "sftpSafe.compare.download",
+          "when": "view == sftpSafe.compare && viewItem =~ /[|]i:download[|]/",
+          "group": "inline@2"
+        },
+        {
+          "command": "sftpSafe.compare.upload",
+          "when": "view == sftpSafe.compare && viewItem =~ /[|]i:upload[|]/",
+          "group": "inline@3"
+        },
+        {
+          "command": "sftpSafe.compare.deleteRemote",
+          "when": "view == sftpSafe.compare && viewItem =~ /[|]i:deleteRemote[|]/",
+          "group": "inline@4"
+        },
+        {
+          "command": "sftpSafe.compare.deleteLocal",
+          "when": "view == sftpSafe.compare && viewItem =~ /[|]i:deleteLocal[|]/",
+          "group": "inline@5"
+        },
+        {
+          "command": "sftpSafe.compare.diff",
+          "when": "view == sftpSafe.compare && viewItem =~ /[|][im]:diff[|]/",
+          "group": "1_diff@1"
+        },
+        {
+          "command": "sftpSafe.compare.download",
+          "when": "view == sftpSafe.compare && viewItem =~ /[|][im]:download[|]/",
+          "group": "2_transfer@2"
+        },
+        {
+          "command": "sftpSafe.compare.upload",
+          "when": "view == sftpSafe.compare && viewItem =~ /[|][im]:upload[|]/",
+          "group": "2_transfer@3"
+        },
+        {
+          "command": "sftpSafe.compare.deleteRemote",
+          "when": "view == sftpSafe.compare && viewItem =~ /[|][im]:deleteRemote[|]/",
+          "group": "9_delete@4"
+        },
+        {
+          "command": "sftpSafe.compare.deleteLocal",
+          "when": "view == sftpSafe.compare && viewItem =~ /[|][im]:deleteLocal[|]/",
+          "group": "9_delete@5"
+        },
+        {
+          "command": "sftpSafe.remoteExplorer.openRemote",
+          "when": "view == sftpSafe.remoteExplorer && viewItem == sftpSafe.file && !listMultiSelection",
+          "group": "1_open@1"
+        },
+        {
+          "command": "sftpSafe.remoteExplorer.editInLocal",
+          "when": "view == sftpSafe.remoteExplorer && viewItem == sftpSafe.file && !listMultiSelection",
+          "group": "1_open@2"
+        },
+        {
+          "command": "sftpSafe.remoteExplorer.diffWithLocal",
+          "when": "view == sftpSafe.remoteExplorer && viewItem == sftpSafe.file && !listMultiSelection",
+          "group": "1_open@3"
+        },
+        {
+          "command": "sftpSafe.remoteExplorer.download",
+          "when": "view == sftpSafe.remoteExplorer && viewItem =~ /^sftpSafe\\.(file|dir)$/ && !listMultiSelection",
+          "group": "2_transfer@1"
+        },
+        {
+          "command": "sftpSafe.remoteExplorer.downloadSelected",
+          "when": "view == sftpSafe.remoteExplorer && viewItem =~ /^sftpSafe\\.(file|dir|brokenLink)$/ && listMultiSelection",
+          "group": "2_transfer@1"
+        },
+        {
+          "command": "sftpSafe.remoteExplorer.uploadHere",
+          "when": "view == sftpSafe.remoteExplorer && viewItem =~ /^sftpSafe\\.(dir|root)$/ && !listMultiSelection",
+          "group": "2_transfer@2"
+        },
+        {
+          "command": "sftpSafe.remoteExplorer.compareWithLocal",
+          "when": "view == sftpSafe.remoteExplorer && viewItem =~ /^sftpSafe\\.(file|dir|root)$/ && !listMultiSelection",
+          "group": "2_transfer@3"
+        },
+        {
+          "command": "sftpSafe.remoteExplorer.newFile",
+          "when": "view == sftpSafe.remoteExplorer && viewItem =~ /^sftpSafe\\.(dir|root)$/ && !listMultiSelection",
+          "group": "3_new@1"
+        },
+        {
+          "command": "sftpSafe.remoteExplorer.newFolder",
+          "when": "view == sftpSafe.remoteExplorer && viewItem =~ /^sftpSafe\\.(dir|root)$/ && !listMultiSelection",
+          "group": "3_new@2"
+        },
+        {
           "command": "sftpSafe.remoteExplorer.delete",
-          "when": "view == sftpSafe.remoteExplorer && viewItem =~ /^sftpSafe\\.(file|dir)$/",
+          "when": "view == sftpSafe.remoteExplorer && viewItem =~ /^sftpSafe\\.(file|dir|brokenLink)$/ && !listMultiSelection",
+          "group": "9_delete@1"
+        },
+        {
+          "command": "sftpSafe.remoteExplorer.deleteSelected",
+          "when": "view == sftpSafe.remoteExplorer && viewItem =~ /^sftpSafe\\.(file|dir|brokenLink)$/ && listMultiSelection",
           "group": "9_delete@1"
         }
       ]
@@ -385,6 +661,10 @@
     "views": {
       "sftpSafe": [
         {
+          "id": "sftpSafe.compare",
+          "name": "Compare"
+        },
+        {
           "id": "sftpSafe.remoteExplorer",
           "name": "Remote"
         },
@@ -399,6 +679,11 @@
         "view": "sftpSafe.remoteExplorer",
         "contents": "No server set up for this workspace.\n[Create sftp.json](command:sftpSafe.config)",
         "when": "!sftpSafe.hasConfig"
+      },
+      {
+        "view": "sftpSafe.compare",
+        "contents": "No compare results yet.\n[Compare Project](command:sftpSafe.compareProject)\nOr right-click files or a folder in the Explorer and pick SFTP: Compare with Remote.",
+        "when": "sftpSafe.hasConfig"
       }
     ],
     "jsonValidation": [
@@ -426,8 +711,10 @@
     "@types/node": "^22.20.8",
     "@types/ssh2": "^1.15.6",
     "@types/vscode": "~1.90.0",
+    "@vscode/test-electron": "^4.0.0",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
+    "ftp-srv": "^4.6.3",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }

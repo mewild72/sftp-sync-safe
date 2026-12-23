@@ -1,6 +1,7 @@
 import * as path from 'node:path';
 import type { ConfigError, GuardMode, HopConfig, ResolvedConfig } from '../types';
 import { findNode, lineOf, parseTree, type JsonNode, type JsonPath } from './jsonc';
+import { parseProxyJump, resolveJumpHost, type LoadedSshConfig } from './sshConfig';
 
 /** Context of one config object inside one sftp.json. */
 export interface SchemaContext {
@@ -9,6 +10,8 @@ export interface SchemaContext {
   workspaceRoot: string;
   configIndex: number;
   profile?: string;
+  /** OpenSSH client config for this file (sshConfigPath or ~/.ssh/config); fills SFTP keys not set in sftp.json. */
+  sshConfig?: LoadedSshConfig;
 }
 
 type Obj = Record<string, unknown>;
@@ -67,6 +70,7 @@ export class Issues {
 
 const str: Check<string> = (v, at, is) => (typeof v === 'string' ? v : is.error(at, 'must be text in double quotes'));
 const bool: Check<boolean> = (v, at, is) => (typeof v === 'boolean' ? v : is.error(at, 'must be true or false'));
+const num: Check<number> = (v, at, is) => (typeof v === 'number' && Number.isFinite(v) ? v : is.error(at, 'must be a number, e.g. 1'));
 
 function int(min: number, max = Number.MAX_SAFE_INTEGER): Check<number> {
   const range = max === Number.MAX_SAFE_INTEGER ? `${min} or more` : `from ${min} to ${max}`;
@@ -131,6 +135,24 @@ const filesValue: Check<string | false> = (v, at, is) =>
 
 const guard = oneOf<GuardMode>('allow', 'ask', 'off');
 
+/**
+ * Old-plugin permission value -> mode bits. 644, "644", "0644" and "0o644" all mean octal 644.
+ * Undefined when the value is not 3 or 4 octal digits.
+ */
+export function parsePerm(v: unknown): number | undefined {
+  let digits: string | undefined;
+  if (typeof v === 'number' && Number.isInteger(v) && v >= 0) digits = String(v);
+  else if (typeof v === 'string') digits = v.trim().replace(/^0o/i, '');
+  return digits !== undefined && /^[0-7]{3,4}$/.test(digits) ? parseInt(digits, 8) : undefined;
+}
+
+/** false (the old plugin's default) = not set. */
+const perm: Check<number | undefined> = (v, at, is) => {
+  if (v === false) return undefined;
+  const mode = parsePerm(v);
+  return mode !== undefined ? mode : is.error(at, 'must be an octal permission like 644 or "0755" (digits 0-7), or false');
+};
+
 // ---------------------------------------------------------------- key table
 
 /** Keys allowed at the top level and inside profiles. */
@@ -167,6 +189,10 @@ const SHARED_FIELDS: Record<string, Check> = {
   previewThreshold: int(0),
   remoteHash: oneOf('auto', 'off'),
   deploy: shape({ allowedBranches: strList, allowDelete: bool, markerPath: str }),
+  remoteExplorer: shape({ filesExclude: strList, order: num }),
+  filePerm: perm,
+  dirPerm: perm,
+  sshConfigPath: str,
 };
 
 /** Keys allowed only at the top level. profiles/defaultProfile are handled separately. */
@@ -175,14 +201,20 @@ const ROOT_ONLY_FIELDS: Record<string, Check> = {
   watcher: shape({ files: filesValue, autoUpload: bool, autoDelete: bool }),
 };
 
-/** Old-plugin keys: accepted with any value, no warning, not used. */
+/**
+ * Old-plugin keys: accepted with any value, not used. sshCustomParams gets one warning per load
+ * (ConfigLoader), because it used to change how the connection was made.
+ */
 const LEGACY_KEYS = new Set([
   'remoteTimeOffsetInHours', 'useTempFile', 'openSsh', 'limitOpenFilesOnRemote',
-  'sshConfigPath', 'sshCustomParams', 'remoteExplorer', 'filePerm', 'dirPerm',
+  'sshCustomParams',
 ]);
 
+/** Legacy keys that did something the user may rely on: ConfigLoader warns when they are set. */
+export const NO_EFFECT_KEYS = ['sshCustomParams'] as const;
+
 /** Object keys whose profile value merges into the top-level value key by key. */
-const MERGED_OBJECTS = new Set(['syncOption', 'liveGuard', 'deploy']);
+const MERGED_OBJECTS = new Set(['syncOption', 'liveGuard', 'deploy', 'remoteExplorer']);
 
 /** Validates one level (top level or one profile) into checked values. */
 class LevelValidator {
@@ -223,10 +255,12 @@ class ConfigBuilder {
 
     const protocol = (v.protocol as ResolvedConfig['protocol']) ?? 'sftp';
     const isFtp = protocol === 'ftp';
+    if (!isFtp && this.ctx.sshConfig) v = this.withSshConfig(v, this.ctx.sshConfig);
     const watcher = v.watcher as Obj | undefined;
     const syncOption = (v.syncOption ?? {}) as Obj;
     const liveGuard = (v.liveGuard ?? {}) as Obj;
     const deploy = (v.deploy ?? {}) as Obj;
+    const remoteExplorer = (v.remoteExplorer ?? {}) as Obj;
     const passphrase = v.passphrase === false ? undefined : (v.passphrase as string | true | undefined);
 
     return {
@@ -284,8 +318,36 @@ class ConfigBuilder {
         allowDelete: (deploy.allowDelete as boolean | undefined) ?? false,
         markerPath: typeof deploy.markerPath === 'string' ? normalizeRemotePath(deploy.markerPath) : undefined,
       },
+      remoteExplorer: {
+        filesExclude: (remoteExplorer.filesExclude as string[] | undefined) ?? [],
+        order: (remoteExplorer.order as number | undefined) ?? 0,
+      },
+      filePerm: v.filePerm as number | undefined,
+      dirPerm: v.dirPerm as number | undefined,
       unknownKeys: this.issues.unknownKeys,
     };
+  }
+
+  /**
+   * Fills host, port, username, privateKeyPath and hop from the OpenSSH config's Host block(s) for the
+   * sftp.json host, only where sftp.json (after the profile merge) does not set them.
+   */
+  private withSshConfig(v: Obj, ssh: LoadedSshConfig): Obj {
+    const alias = (v.host as string).trim();
+    const s = ssh.lookup(alias);
+    const out: Obj = { ...v };
+    if (s.hostName) out.host = s.hostName;
+    if (out.port === undefined && s.port !== undefined) out.port = s.port;
+    if (out.username === undefined && s.user !== undefined) out.username = s.user;
+    if (out.privateKeyPath === undefined) {
+      const key = ssh.pickKey(s.identityFiles);
+      if (key !== undefined) out.privateKeyPath = key;
+    }
+    if (out.hop === undefined && s.proxyJump !== undefined) {
+      const hops = parseProxyJump(s.proxyJump).map((h) => resolveJumpHost(h, ssh, (f) => ssh.pickKey(f)));
+      if (hops.length) out.hop = hops.length === 1 ? hops[0] : hops;
+    }
+    return out;
   }
 
   /** Workspace root + context, absolute; context must stay inside the workspace. */
@@ -358,6 +420,18 @@ export function validateAndResolve(raw: unknown, ctx: SchemaContext): { config?:
 
   const config = new ConfigBuilder(ctx, issues).build(merged, profile, rawKeys);
   return { config, errors: issues.errors };
+}
+
+/**
+ * A key's raw value for one config object (or the whole file value: then configIndex picks it):
+ * the profile's value when the profile sets it, else the top-level value. No checks.
+ */
+export function rawSetting(raw: unknown, configIndex: number, profile: string | undefined, key: string): unknown {
+  const src = configObject(raw, configIndex);
+  if (!isObj(src)) return undefined;
+  const profiles = isObj(src.profiles) ? src.profiles : {};
+  const p = profile !== undefined ? profiles[profile] : undefined;
+  return isObj(p) && key in p ? p[key] : src[key];
 }
 
 /** Profile names of one config object, in file order. */

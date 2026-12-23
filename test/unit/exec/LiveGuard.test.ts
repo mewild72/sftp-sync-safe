@@ -47,3 +47,12 @@ describe('LiveGuard', () => {
     expect(calls[0].msg).toContain('12 files');
   });
 });
+
+describe('LiveGuard delete wording', () => {
+  it('asks about deleting on the LIVE server, with a Delete from LIVE button', async () => {
+    const p = new ScriptedPrompter([], ['Delete from LIVE']);
+    const ok = await new LiveGuard(p).allow(makeConfig({ name: 'My site', profile: 'live', live: true }), 'bulk', '3 files', 'delete');
+    expect(ok).toBe(true);
+    expect(p.asked[0]).toBe('choose:Delete 3 files on the LIVE server "My site (live)" now?:Delete from LIVE|Cancel');
+  });
+});

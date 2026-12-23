@@ -40,6 +40,7 @@ export function makeConfig(over: Partial<ResolvedConfig> = {}): ResolvedConfig {
     previewThreshold: 20,
     remoteHash: 'auto',
     deploy: { allowedBranches: ['master'], allowDelete: false, markerPath: undefined },
+    remoteExplorer: { filesExclude: [], order: 0 },
     unknownKeys: [],
     ...over,
   };

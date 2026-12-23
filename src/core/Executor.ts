@@ -19,6 +19,7 @@ import {
 import { normalizeRel, toLocal, toRemote } from './paths';
 import { sha256File } from './hash';
 import { isServerBusy } from '../remote/errors';
+import { RemotePermissions } from './RemotePermissions';
 
 /** 'busy': the server refused for load; the queue retries it once with fewer files at once. */
 export type JobResult = 'ok' | 'skipped' | 'failed' | 'busy';
@@ -130,10 +131,12 @@ export function plainReason(err: unknown): string {
  */
 export class Executor {
   private readonly cfg: ResolvedConfig;
+  private readonly perms: RemotePermissions;
   private atomicBroken = false;
 
   constructor(private readonly deps: ExecutorDeps) {
     this.cfg = deps.cfg;
+    this.perms = new RemotePermissions(deps.cfg, deps.logger);
   }
 
   async run(job: ExecutorJob, opts: ExecutorOptions = {}): Promise<JobResult> {
@@ -206,21 +209,23 @@ export class Executor {
 
     const rec = this.deps.state.get(this.deps.profileKey, rel);
     let isNew = remoteMissing;
+    let oldMode: number | undefined;
     if (rec) {
       const rs = await this.deps.conn.run((fs) => fs.stat(remote));
       if (!rs) isNew = true;
+      oldMode = rs?.mode;
       const serverSame = !!rs && rs.size === rec.remoteSize && rs.mtime === rec.remoteMtime;
       if (serverSame && !opts.force && (await sha256File(localFile)) === rec.localHash) {
         return { result: 'skipped', message: 'unchanged since last upload' };
       }
       if (rs && !serverSame && this.cfg.checkBeforeOverwrite) {
-        const answer = await this.deps.conflicts.resolveOverwrite(this.cfg, rel);
+        const answer = await this.deps.conflicts.resolveOverwrite(this.cfg, rel, { localFile });
         if (answer === 'skip') return { result: 'skipped', message: 'server copy changed since last transfer; not overwritten' };
       }
     }
 
     const rs = await this.deps.conn.run(async (fs) => {
-      await this.putFile(fs, localFile, remote, isNew);
+      await this.putFile(fs, localFile, remote, isNew, oldMode);
       return fs.stat(remote);
     });
     await this.saveRecord(rel, rs, localFile);
@@ -231,15 +236,22 @@ export class Executor {
    * Atomic (temp + rename) or direct upload, creating the parent folder when missing.
    * A new file goes straight on: there is no old version a visitor could see half-replaced,
    * and it saves the rename round trip.
+   * The file gets filePerm when set. Otherwise a replaced file keeps its old mode (oldMode, or read
+   * alongside the temp upload when the protocol reports modes), so temp + rename never changes it.
    */
-  private async putFile(fs: RemoteFs, localFile: string, remote: string, isNew: boolean): Promise<void> {
+  private async putFile(fs: RemoteFs, localFile: string, remote: string, isNew: boolean, oldMode?: number): Promise<void> {
+    const filePerm = this.cfg.filePerm;
     if (!this.cfg.atomicUpload || this.atomicBroken || isNew) {
       await this.withParent(fs, remote, () => fs.upload(localFile, remote));
+      await this.perms.apply(fs, remote, filePerm);
       return;
     }
     const dir = path.posix.dirname(remote);
     const tmp = path.posix.join(dir, tempName(path.posix.basename(remote)));
+    const before = filePerm !== undefined || oldMode !== undefined ? Promise.resolve(oldMode) : this.perms.modeOf(fs, remote);
     await this.withParent(fs, tmp, () => fs.upload(localFile, tmp));
+    // Set on the temp file, so the file is never visible with the wrong mode.
+    await this.perms.apply(fs, tmp, filePerm ?? (await before));
     try {
       await fs.rename(tmp, remote);
     } catch (err) {
@@ -252,6 +264,7 @@ export class Executor {
           'now uploads straight onto each file. A dropped connection can leave a half-written file.',
       );
       await fs.upload(localFile, remote);
+      await this.perms.apply(fs, remote, filePerm);
     }
   }
 
@@ -260,7 +273,7 @@ export class Executor {
       await op();
     } catch (err) {
       if (!isMissing(err)) throw err;
-      await fs.mkdir(path.posix.dirname(target));
+      await this.perms.makeDir(fs, path.posix.dirname(target));
       await op();
     }
   }
@@ -342,7 +355,7 @@ export class Executor {
 
   private async mkdirRemote(rel: string): Promise<Outcome> {
     const remote = stripSlash(toRemote(this.cfg, rel));
-    await this.deps.conn.run((fs) => fs.mkdir(remote));
+    await this.deps.conn.run((fs) => this.perms.makeDir(fs, remote));
     return { result: 'ok' };
   }
 

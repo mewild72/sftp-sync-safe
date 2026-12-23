@@ -2,7 +2,8 @@ import { promises as fsp } from 'node:fs';
 import * as path from 'node:path';
 import type { ConfigError, Logger, ProfileMemory, ResolvedConfig } from '../types';
 import { lineOf, parseJsonc } from './jsonc';
-import { defaultProfileOf, listProfiles, validateAndResolve } from './schema';
+import { defaultProfileOf, listProfiles, NO_EFFECT_KEYS, rawSetting, validateAndResolve } from './schema';
+import type { LoadedSshConfig, SshConfigReader } from './sshConfig';
 
 /** Path containment with the platform's case rules (case-insensitive on Windows). */
 export class PathContainment {
@@ -45,6 +46,8 @@ export class ConfigLoader {
     private readonly memory: ProfileMemory,
     private readonly logger: Logger,
     private readonly containment = new PathContainment(),
+    /** Reads the OpenSSH client config (sshConfigPath or ~/.ssh/config). Undefined = not used. */
+    private readonly sshConfigs?: SshConfigReader,
   ) {}
 
   static profileKey(cfg: ResolvedConfig): string {
@@ -79,10 +82,20 @@ export class ConfigLoader {
       list.forEach((raw, configIndex) => entries.push({ configPath, configIndex, workspaceRoot, text, raw }));
     }
 
+    const sshCache = new Map<string, Promise<LoadedSshConfig | undefined>>();
+    const noEffect = new Set<string>();
     for (const entry of entries) {
-      const r = this.resolve(entry);
+      const profile = this.pickProfile(entry);
+      for (const key of NO_EFFECT_KEYS) {
+        if (rawSetting(entry.raw, entry.configIndex, profile, key) !== undefined) noEffect.add(entry.configPath);
+      }
+      const r = this.resolve(entry, profile, await this.sshConfigFor(entry, profile, sshCache));
       if (r.config) configs.push(r.config);
       errors.push(...r.errors);
+    }
+    if (noEffect.size) {
+      this.logger.warn(`${[...noEffect].join(', ')}: "sshCustomParams" has no effect here (it was for the old plugin's ` +
+        'OpenSSH mode); use sshConfigPath / ~/.ssh/config or the sftp.json keys instead.');
     }
 
     this.entries = entries;
@@ -112,6 +125,16 @@ export class ConfigLoader {
     return e ? this.pickProfile(e) : undefined;
   }
 
+  /**
+   * The config with one named profile applied (undefined = no profile), without changing the remembered
+   * profile. Used by "Upload to All Profiles".
+   */
+  resolveProfile(configPath: string, configIndex: number, profile: string | undefined): ReturnType<typeof validateAndResolve> {
+    const e = this.entry(configPath, configIndex);
+    if (!e) return { errors: [] };
+    return validateAndResolve(e.raw, { text: e.text, file: e.configPath, workspaceRoot: e.workspaceRoot, configIndex: e.configIndex, profile });
+  }
+
   /** Remembers the profile and re-reads the configs. */
   async setActiveProfile(configPath: string, configIndex: number, profile: string | undefined): Promise<void> {
     if (profile !== undefined && !this.profilesOf(configPath, configIndex).includes(profile)) {
@@ -122,13 +145,29 @@ export class ConfigLoader {
     for (const e of errors) this.logger.error(`${e.file}:${e.line} ${e.key ? e.key + ': ' : ''}${e.message}`);
   }
 
-  private resolve(e: RawEntry): ReturnType<typeof validateAndResolve> {
+  /** The OpenSSH config for one entry, read once per load per file. */
+  private sshConfigFor(e: RawEntry, profile: string | undefined,
+    cache: Map<string, Promise<LoadedSshConfig | undefined>>): Promise<LoadedSshConfig | undefined> {
+    if (!this.sshConfigs) return Promise.resolve(undefined);
+    const raw = rawSetting(e.raw, e.configIndex, profile, 'sshConfigPath');
+    const wanted = typeof raw === 'string' ? raw : undefined; // a wrong type is reported by the schema
+    const file = this.sshConfigs.resolvePath(wanted, e.workspaceRoot);
+    let p = cache.get(file);
+    if (!p) {
+      p = this.sshConfigs.load(wanted, e.workspaceRoot);
+      cache.set(file, p);
+    }
+    return p;
+  }
+
+  private resolve(e: RawEntry, profile: string | undefined, sshConfig: LoadedSshConfig | undefined): ReturnType<typeof validateAndResolve> {
     const r = validateAndResolve(e.raw, {
       text: e.text,
       file: e.configPath,
       workspaceRoot: e.workspaceRoot,
       configIndex: e.configIndex,
-      profile: this.pickProfile(e),
+      profile,
+      sshConfig,
     });
     if (r.config?.unknownKeys.length) {
       this.logger.warn(`${e.configPath}: these settings are not used and were ignored: ${r.config.unknownKeys.join(', ')}`);

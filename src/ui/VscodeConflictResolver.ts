@@ -1,9 +1,8 @@
 import * as vscode from 'vscode';
-import * as path from 'node:path';
-import type { ConflictResolver, ResolvedConfig } from '../types';
+import type { ConflictResolver, OverwriteContext, ResolvedConfig } from '../types';
 import { ConfigLoader } from '../config/ConfigLoader';
-import { toLocal } from '../core/paths';
 import type { RemoteCopyFetcher } from './RemoteCopyFetcher';
+import { OverwriteQuestion } from './OverwriteQuestion';
 import { errorText } from './scanScope';
 
 const OVERWRITE = 'Overwrite';
@@ -34,18 +33,19 @@ export class VscodeConflictResolver implements ConflictResolver {
     };
   }
 
-  async resolveOverwrite(cfg: ResolvedConfig, rel: string): Promise<'overwrite' | 'skip'> {
+  async resolveOverwrite(cfg: ResolvedConfig, rel: string, ctx?: OverwriteContext): Promise<'overwrite' | 'skip'> {
     if (this.approved.has(this.keyOf(cfg, rel))) return 'overwrite';
-    const message = `${rel} changed on the server since you last downloaded it.`;
-    const first = await vscode.window.showWarningMessage(message, { modal: true, detail: 'Uploading now replaces the server version.' }, OVERWRITE, SHOW_DIFF);
+    const q = new OverwriteQuestion(cfg, rel, ctx);
+    const message = q.message;
+    const buttons = q.canDiff ? [OVERWRITE, SHOW_DIFF] : [OVERWRITE];
+    const first = await vscode.window.showWarningMessage(message, { modal: true, detail: 'Uploading now replaces the server version.' }, ...buttons);
     if (first === OVERWRITE) return 'overwrite';
     if (first !== SHOW_DIFF) return 'skip';
     try {
-      const tmp = await this.fetcher.fetch(cfg, rel);
-      const name = path.posix.basename(rel);
-      await vscode.commands.executeCommand('vscode.diff', vscode.Uri.file(tmp), vscode.Uri.file(toLocal(cfg, rel)), `${name}: server ↔ local`);
+      const tmp = await this.fetcher.fetch(cfg, q.server.path, q.server.isAbsolute);
+      await vscode.commands.executeCommand('vscode.diff', vscode.Uri.file(tmp), vscode.Uri.file(q.mine), q.diffTitle);
     } catch (err) {
-      void vscode.window.showErrorMessage(`Couldn't get the server copy of ${rel}: ${errorText(err)}`);
+      void vscode.window.showErrorMessage(`Couldn't get the server copy of ${q.server.path}: ${errorText(err)}`);
     }
     // Not modal, so the diff can be scrolled while deciding.
     const second = await vscode.window.showWarningMessage(`${message} Upload your copy over it?`, OVERWRITE, CANCEL);

@@ -20,6 +20,10 @@ export interface RunPlanOptions extends QueueOptions {
   source: JobSource;
   /** Always show the preview (git deploys). */
   alwaysPreview?: boolean;
+  /** No "nothing to do" message and no results page: the caller reports (Upload to All Profiles). */
+  quiet?: boolean;
+  /** The caller already asked the live-site question for this profile: don't ask again. */
+  liveApproved?: boolean;
 }
 
 export interface PlanRunOutcome {
@@ -41,6 +45,7 @@ export class PlanRunner {
   /** Undefined = cancelled or nothing to do. */
   async run(cfg: ResolvedConfig, plan: Plan, queue: PlanQueue, opts: RunPlanOptions): Promise<PlanRunOutcome | undefined> {
     if (plan.actions.length === 0) {
+      if (opts.quiet) return undefined;
       const same = sameLine(plan.counts?.same ?? 0);
       void vscode.window.showInformationMessage(`${plan.title}: nothing to do${same ? ` (${same})` : ''}.`);
       return undefined;
@@ -50,6 +55,7 @@ export class PlanRunner {
     if (opts.alwaysPreview || plan.needsConfirm) {
       ticked = await this.preview.choose(plan);
     } else if (checked.length === 0) {
+      if (opts.quiet) return undefined;
       // Only unticked items (e.g. files on one side only, offered for delete): say so, offer the list.
       const choice = await vscode.window.showInformationMessage(
         `${plan.title}: nothing to transfer. ${plan.actions.length} item(s) listed but not ticked.`,
@@ -68,9 +74,9 @@ export class PlanRunner {
     }
     // The live guard is about changing the server; downloads don't.
     const changesServer = ticked.filter((a) => a.kind === 'upload' || a.kind === 'deleteRemote' || a.kind === 'mkdirRemote');
-    if (changesServer.length && !(await this.guard.allow(cfg, 'bulk', `${plan.title}: ${changesServer.length} change(s) on the server`))) return undefined;
+    if (changesServer.length && !opts.liveApproved && !(await this.guard.allow(cfg, 'bulk', `${plan.title}: ${changesServer.length} change(s) on the server`))) return undefined;
 
-    const { source, alwaysPreview: _a, ...queueOpts } = opts;
+    const { source, alwaysPreview: _a, quiet, liveApproved: _l, ...queueOpts } = opts;
     // Uploads the preview listed as server changes were ticked knowingly: don't ask again per file.
     const knowing = previewed
       ? ticked.filter((a) => a.kind === 'upload' && (a.category === 'changedOnServer' || a.category === 'changedInBoth')).map((a) => a.rel)
@@ -82,7 +88,7 @@ export class PlanRunner {
     } finally {
       release();
     }
-    this.preview.showResults(plan, { ran: ticked, ...summary });
+    if (!quiet) this.preview.showResults(plan, { ran: ticked, ...summary });
     return { ran: ticked, summary };
   }
 }

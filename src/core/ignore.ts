@@ -53,6 +53,11 @@ export class IgnoreRules {
     };
   }
 
+  /** A matcher over just these gitignore-style patterns (e.g. remoteExplorer.filesExclude). */
+  static matcher(patterns: string[]): IgnoreMatcher {
+    return new GitStyleMatcher(ignore().add(IgnoreRules.clean(patterns)));
+  }
+
   /** Old configs sometimes write Windows separators; gitignore wants '/'. Blank entries are dropped. */
   private static clean(patterns: string[]): string[] {
     return patterns.filter((p) => typeof p === 'string' && p.trim() !== '').map((p) => p.replace(/\\/g, '/'));

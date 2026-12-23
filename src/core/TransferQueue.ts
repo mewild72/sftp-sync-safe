@@ -20,8 +20,11 @@ export interface QueueOptions {
 /** Decides how many jobs run at once (ConcurrencyTuner). */
 export interface ConcurrencyControl {
   readonly current: number;
-  onDone(saturated: boolean): void;
+  /** bytes: what a finished transfer moved; undefined for deletes, folders, skips and failures. */
+  onDone(saturated: boolean, bytes?: number): void;
   onRefusal(): void;
+  /** Forget the current speed sample (the queue was paused or resumed, so the time between files means nothing). */
+  resetSample?(): void;
 }
 
 export interface JobRunner {
@@ -62,6 +65,11 @@ interface Entry {
   priority: number;
 }
 
+/** Bytes a finished job moved, for the speed control: only successful uploads and downloads count. */
+function movedBytes(job: TransferJob, result: RunResult): number | undefined {
+  return result === 'ok' && (job.kind === 'upload' || job.kind === 'download') ? job.size : undefined;
+}
+
 function keyOf(job: { kind: ActionKind; rel: string }): string {
   return `${job.kind}\u0000${job.rel}`;
 }
@@ -93,6 +101,7 @@ export class TransferQueue {
   private readonly running = new Map<string, Entry>();
   private readonly listeners = new Set<(p: QueueProgress) => void>();
   private progress: QueueProgress = { done: 0, total: 0, failed: 0 };
+  private paused = false;
 
   constructor(
     private readonly runner: JobRunner,
@@ -117,6 +126,7 @@ export class TransferQueue {
         existing.batches.push(batch);
         // Keep "not on the server" only when every request for this file says so.
         if (existing.job.remoteMissing && !job.remoteMissing) existing.job = { ...existing.job, remoteMissing: undefined };
+        if (existing.job.size === undefined && job.size !== undefined) existing.job = { ...existing.job, size: job.size };
         existing.opts = { force: existing.opts.force || opts.force, commit: opts.commit ?? existing.opts.commit, retryIfBusy: existing.opts.retryIfBusy };
       } else {
         this.waiting.push({ job, opts: { ...opts, retryIfBusy: true }, batches: [batch], priority: priorityOf(job) });
@@ -136,6 +146,7 @@ export class TransferQueue {
         kind: a.kind,
         rel: a.rel,
         source,
+        ...(a.size !== undefined ? { size: a.size } : {}),
         // A file the scan found only locally isn't on the server: it can be uploaded without a temp file.
         ...(a.kind === 'upload' && a.category === 'onlyLocal' ? { remoteMissing: true } : {}),
       }));
@@ -157,6 +168,37 @@ export class TransferQueue {
     this.emit();
   }
 
+  /** Paused: no new job starts; running ones finish and waiting ones stay queued until resume(). */
+  pause(): void {
+    if (this.paused) return;
+    this.paused = true;
+    this.control?.resetSample?.();
+    this.logger.info(`Transfers paused${this.waiting.length ? `: ${this.waiting.length} waiting` : ''}.`);
+    this.emit();
+  }
+
+  resume(): void {
+    if (!this.paused) return;
+    this.paused = false;
+    this.control?.resetSample?.();
+    this.logger.info('Transfers resumed.');
+    this.emit();
+    this.pump();
+  }
+
+  get isPaused(): boolean {
+    return this.paused;
+  }
+
+  get runningCount(): number {
+    return this.running.size;
+  }
+
+  /** Jobs allowed to run at once right now (the tuner's level, at most cfg.concurrency). */
+  get atOnce(): number {
+    return this.limit;
+  }
+
   /** Running jobs first, then waiting ones in run order. */
   get pending(): TransferJob[] {
     const waiting = [...this.waiting].sort((a, b) => a.priority - b.priority);
@@ -164,7 +206,7 @@ export class TransferQueue {
   }
 
   private emit(): void {
-    const p = { ...this.progress };
+    const p: QueueProgress = { ...this.progress, ...(this.paused ? { paused: true } : {}) };
     for (const l of this.listeners) {
       try {
         l(p);
@@ -194,6 +236,7 @@ export class TransferQueue {
   }
 
   private pump(): void {
+    if (this.paused) return;
     while (this.running.size < this.limit) {
       const entry = this.next();
       if (!entry) return;
@@ -226,7 +269,8 @@ export class TransferQueue {
       this.pump();
       return;
     }
-    this.control?.onDone(this.running.size + 1 >= this.limit && this.waiting.length > 0);
+    // Slots emptying while paused are not a speed measurement.
+    this.control?.onDone(!this.paused && this.running.size + 1 >= this.limit && this.waiting.length > 0, movedBytes(entry.job, result));
     this.progress.done++;
     if (result === 'failed') this.progress.failed++;
     if (this.running.size === 0 && this.waiting.length === 0) this.progress.current = undefined;

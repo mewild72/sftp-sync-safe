@@ -11,6 +11,14 @@ import { errorText } from './scanScope';
 
 const SHOW_OUTPUT = 'Show output';
 
+/** Words for the result messages: [verb, past tense]. */
+const VERBS: Partial<Record<ActionKind, [string, string]>> = {
+  upload: ['Upload', 'Uploaded'],
+  download: ['Download', 'Downloaded'],
+  deleteRemote: ['Delete', 'Deleted'],
+  deleteLocal: ['Delete', 'Deleted'],
+};
+
 /** Upload / download of single files and folders, and diff with the server copy. */
 export class TransferCommands {
   constructor(
@@ -59,7 +67,7 @@ export class TransferCommands {
     const rt = await this.registry.get(cfg);
     const summary = await rt.queue.add(rels.map((rel) => ({ kind, rel, source })));
     this.afterRun(cfg);
-    const verb = kind === 'upload' ? 'Upload' : kind === 'download' ? 'Download' : 'Transfer';
+    const [verb, done] = VERBS[kind] ?? ['Transfer', 'Transferred'];
     if (summary.failed.length) {
       const list = summary.failed.slice(0, 3).join(', ') + (summary.failed.length > 3 ? ` and ${summary.failed.length - 3} more` : '');
       const choice = await vscode.window.showErrorMessage(`${verb} failed: ${list}. See the SFTP output for details.`, SHOW_OUTPUT);
@@ -67,7 +75,7 @@ export class TransferCommands {
       return false;
     }
     const name = rels.length === 1 ? rels[0] : `${rels.length} files`;
-    if (summary.ok) vscode.window.setStatusBarMessage(`$(check) ${verb}ed ${name}`, 4000);
+    if (summary.ok) vscode.window.setStatusBarMessage(`$(check) ${done} ${name}`, 4000);
     else if (summary.skipped) vscode.window.setStatusBarMessage(`${name}: skipped (no change, or not confirmed)`, 6000);
     return true;
   }
@@ -91,17 +99,21 @@ export class TransferCommands {
     }
   }
 
-  private async transfer(kind: 'upload' | 'download', uri?: vscode.Uri, uris?: vscode.Uri[]): Promise<void> {
-    const targets = uris && uris.length ? uris : uri ? [uri] : [];
+  /** Explorer selection, else the clicked item, else the active editor's file; [] after a warning. */
+  targetsOf(verb: string, uri?: vscode.Uri, uris?: vscode.Uri[]): vscode.Uri[] {
+    const targets = uris && uris.length ? [...uris] : uri ? [uri] : [];
     if (targets.length === 0) {
       // From the palette with no file: the active editor's file.
       const active = this.picker.activeUri();
       if (active?.scheme === 'file') targets.push(active);
-      else {
-        void vscode.window.showWarningMessage(`Pick a file or folder to ${kind} (right-click it in the Explorer).`);
-        return;
-      }
+      else void vscode.window.showWarningMessage(`Pick a file or folder to ${verb} (right-click it in the Explorer).`);
     }
+    return targets;
+  }
+
+  private async transfer(kind: 'upload' | 'download', uri?: vscode.Uri, uris?: vscode.Uri[]): Promise<void> {
+    const targets = this.targetsOf(kind, uri, uris);
+    if (targets.length === 0) return;
     const files = new Map<ResolvedConfig, string[]>();
     for (const t of targets) {
       const cfg = await this.picker.pick(t);

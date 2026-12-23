@@ -10,18 +10,28 @@ import {
 } from '../../src/types';
 
 interface Node {
-  type: 'file' | 'dir';
+  type: 'file' | 'dir' | 'symlink';
   data: Buffer;
   mtime: number;
+  /** Symlinks only: absolute path it points to. */
+  target?: string;
+  /** Permission bits; new files get newFileMode, new folders newDirMode. */
+  mode: number;
 }
 
 /**
  * In-memory server for unit tests. Paths are POSIX absolute.
  * `clock` sets the server's mtime for writes (simulates a server clock offset).
+ * Modes: like a real server, overwriting a file in place keeps its mode; a new file (or a temp file
+ * renamed over the old one) gets newFileMode. `chmodSupported = false` makes chmod fail.
  */
 export class MemoryRemoteFs implements RemoteFs {
   readonly protocol = 'sftp' as const;
-  readonly nodes = new Map<string, Node>([['/', { type: 'dir', data: Buffer.alloc(0), mtime: 0 }]]);
+  readonly reportsMode = true;
+  readonly nodes = new Map<string, Node>([['/', { type: 'dir', data: Buffer.alloc(0), mtime: 0, mode: 0o755 }]]);
+  newFileMode = 0o644;
+  newDirMode = 0o755;
+  chmodSupported = true;
   clock: () => number = () => Date.now();
   hashSupported = true;
   renameSupported = true;
@@ -49,11 +59,32 @@ export class MemoryRemoteFs implements RemoteFs {
   }
 
   /** Test helper: put a file (creates parents). */
-  put(p: string, content: string | Buffer, mtime?: number): void {
+  put(p: string, content: string | Buffer, mtime?: number, mode?: number): void {
     const n = this.norm(p);
     const dir = path.posix.dirname(n);
     this.mkdirSync(dir);
-    this.nodes.set(n, { type: 'file', data: Buffer.from(content), mtime: mtime ?? this.clock() });
+    this.writeNode(n, Buffer.from(content), mtime ?? this.clock(), mode);
+  }
+  /** Test helper: mode of a path (undefined if missing). */
+  modeOf(p: string): number | undefined {
+    return this.nodes.get(this.norm(p))?.mode;
+  }
+  /** Writes file data; an existing file keeps its mode unless one is given. */
+  private writeNode(p: string, data: Buffer, mtime: number, mode?: number): void {
+    const old = this.nodes.get(p);
+    this.nodes.set(p, { type: 'file', data, mtime, mode: mode ?? (old?.type === 'file' ? old.mode : this.newFileMode) });
+  }
+  /** Test helper: a symlink at p pointing to target (which may not exist). list shows it as 'symlink'; stat follows it. */
+  link(p: string, target: string): void {
+    const n = this.norm(p);
+    this.mkdirSync(path.posix.dirname(n));
+    this.nodes.set(n, { type: 'symlink', data: Buffer.alloc(0), mtime: this.clock(), mode: 0o777, target: this.norm(target) });
+  }
+  /** Follows symlinks (up to 8 hops) like an SFTP stat. */
+  private resolved(p: string): Node | undefined {
+    let n = this.nodes.get(p);
+    for (let i = 0; n?.type === 'symlink' && i < 8; i++) n = this.nodes.get(n.target!);
+    return n?.type === 'symlink' ? undefined : n;
   }
   /** Test helper: read a file as text (undefined if missing). */
   get(p: string): string | undefined {
@@ -65,14 +96,14 @@ export class MemoryRemoteFs implements RemoteFs {
     let cur = '';
     for (const part of parts) {
       cur += '/' + part;
-      if (!this.nodes.has(cur)) this.nodes.set(cur, { type: 'dir', data: Buffer.alloc(0), mtime: this.clock() });
+      if (!this.nodes.has(cur)) this.nodes.set(cur, { type: 'dir', data: Buffer.alloc(0), mtime: this.clock(), mode: this.newDirMode });
     }
   }
 
   async list(dir: string): Promise<RemoteEntry[]> {
     const d = this.norm(dir);
     this.check('list', d);
-    const n = this.nodes.get(d);
+    const n = this.resolved(d);
     if (!n || n.type !== 'dir') throw new RemoteError('NOT_FOUND', `No such folder: ${d}`, d);
     const out: RemoteEntry[] = [];
     for (const [p, node] of this.nodes) {
@@ -83,9 +114,9 @@ export class MemoryRemoteFs implements RemoteFs {
     return out;
   }
   async stat(p: string): Promise<RemoteStat | undefined> {
-    const n = this.nodes.get(this.norm(p));
+    const n = this.resolved(this.norm(p));
     this.check('stat', this.norm(p));
-    return n ? { type: n.type, size: n.data.length, mtime: n.mtime } : undefined;
+    return n ? { type: n.type, size: n.data.length, mtime: n.mtime, mode: n.mode } : undefined;
   }
   async download(remotePath: string, localPath: string): Promise<void> {
     const p = this.norm(remotePath);
@@ -99,7 +130,7 @@ export class MemoryRemoteFs implements RemoteFs {
     this.check('upload', p);
     this.parentMustExist(p);
     const data = await fs.readFile(localPath);
-    this.nodes.set(p, { type: 'file', data, mtime: this.clock() });
+    this.writeNode(p, data, this.clock());
   }
   async mkdir(dir: string): Promise<void> {
     this.check('mkdir', this.norm(dir));
@@ -135,7 +166,15 @@ export class MemoryRemoteFs implements RemoteFs {
     const n = this.norm(p);
     this.check('writeText', n);
     this.parentMustExist(n);
-    this.nodes.set(n, { type: 'file', data: Buffer.from(text), mtime: this.clock() });
+    this.writeNode(n, Buffer.from(text), this.clock());
+  }
+  async chmod(p: string, mode: number): Promise<void> {
+    const n = this.norm(p);
+    this.check('chmod', `${n} ${mode.toString(8)}`);
+    if (!this.chmodSupported) throw new RemoteError('PERMISSION', `Setting permissions failed: permission denied on ${n}`, n);
+    const node = this.nodes.get(n);
+    if (!node) throw new RemoteError('NOT_FOUND', `No such file: ${n}`, n);
+    node.mode = mode;
   }
   async hashFiles(paths: string[]): Promise<Map<string, string> | undefined> {
     if (!this.hashSupported) return undefined;

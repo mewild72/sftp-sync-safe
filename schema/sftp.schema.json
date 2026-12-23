@@ -420,15 +420,34 @@
         },
         "sshConfigPath": {
           "type": "string",
-          "deprecationMessage": "Not used by this version."
+          "description": "OpenSSH client config to read for SFTP (relative to the workspace, ~ allowed). Default: ~/.ssh/config when it exists. The Host block(s) matching \"host\" fill in HostName, Port, User, IdentityFile and ProxyJump (as hops), only where this file does not set them. Include and Match lines are skipped.",
+          "examples": [
+            "~/.ssh/config",
+            ".vscode/ssh_config"
+          ]
         },
         "sshCustomParams": {
           "type": "string",
-          "deprecationMessage": "Not used by this version."
+          "deprecationMessage": "Has no effect: it was for the old plugin's OpenSSH mode. Use sshConfigPath / ~/.ssh/config or the keys in this file."
         },
         "remoteExplorer": {
           "type": "object",
-          "deprecationMessage": "Not used by this version."
+          "description": "Remote Explorer (SFTP side bar) settings for this config.",
+          "properties": {
+            "filesExclude": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": [],
+              "description": "Patterns (like .gitignore, relative to remotePath) of files and folders hidden in the Remote Explorer, e.g. [\"**/*.log\", \"cache/\"]. Only hides them there: transfers use ignore."
+            },
+            "order": {
+              "type": "number",
+              "default": 0,
+              "description": "Position of this config among several in the Remote Explorer: lower comes first, equal ones keep their file order."
+            }
+          }
         },
         "filePerm": {
           "type": [
@@ -436,7 +455,11 @@
             "string",
             "boolean"
           ],
-          "deprecationMessage": "Not used by this version."
+          "description": "Permissions set on every uploaded file, in octal like chmod: 644, \"644\" or \"0644\". Not set: a new file gets the server default and a replaced file keeps its mode. FTP uses SITE CHMOD; if the server refuses, you get one warning and uploads go on. false = not set.",
+          "examples": [
+            644,
+            "0644"
+          ]
         },
         "dirPerm": {
           "type": [
@@ -444,7 +467,11 @@
             "string",
             "boolean"
           ],
-          "deprecationMessage": "Not used by this version."
+          "description": "Permissions set on every folder the extension creates on the server, in octal like chmod: 755, \"755\" or \"0755\". Existing folders are not changed. false = not set.",
+          "examples": [
+            755,
+            "0755"
+          ]
         }
       }
     },
@@ -826,15 +853,34 @@
         },
         "sshConfigPath": {
           "type": "string",
-          "deprecationMessage": "Not used by this version."
+          "description": "OpenSSH client config to read for SFTP (relative to the workspace, ~ allowed). Default: ~/.ssh/config when it exists. The Host block(s) matching \"host\" fill in HostName, Port, User, IdentityFile and ProxyJump (as hops), only where this file does not set them. Include and Match lines are skipped.",
+          "examples": [
+            "~/.ssh/config",
+            ".vscode/ssh_config"
+          ]
         },
         "sshCustomParams": {
           "type": "string",
-          "deprecationMessage": "Not used by this version."
+          "deprecationMessage": "Has no effect: it was for the old plugin's OpenSSH mode. Use sshConfigPath / ~/.ssh/config or the keys in this file."
         },
         "remoteExplorer": {
           "type": "object",
-          "deprecationMessage": "Not used by this version."
+          "description": "Remote Explorer (SFTP side bar) settings for this config.",
+          "properties": {
+            "filesExclude": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": [],
+              "description": "Patterns (like .gitignore, relative to remotePath) of files and folders hidden in the Remote Explorer, e.g. [\"**/*.log\", \"cache/\"]. Only hides them there: transfers use ignore."
+            },
+            "order": {
+              "type": "number",
+              "default": 0,
+              "description": "Position of this config among several in the Remote Explorer: lower comes first, equal ones keep their file order."
+            }
+          }
         },
         "filePerm": {
           "type": [
@@ -842,7 +888,11 @@
             "string",
             "boolean"
           ],
-          "deprecationMessage": "Not used by this version."
+          "description": "Permissions set on every uploaded file, in octal like chmod: 644, \"644\" or \"0644\". Not set: a new file gets the server default and a replaced file keeps its mode. FTP uses SITE CHMOD; if the server refuses, you get one warning and uploads go on. false = not set.",
+          "examples": [
+            644,
+            "0644"
+          ]
         },
         "dirPerm": {
           "type": [
@@ -850,7 +900,11 @@
             "string",
             "boolean"
           ],
-          "deprecationMessage": "Not used by this version."
+          "description": "Permissions set on every folder the extension creates on the server, in octal like chmod: 755, \"755\" or \"0755\". Existing folders are not changed. false = not set.",
+          "examples": [
+            755,
+            "0755"
+          ]
         }
       }
     }

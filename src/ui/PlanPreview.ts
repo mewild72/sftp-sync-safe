@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import type { Plan, PlanAction } from '../types';
 import { buildPlanViewModel, makeNonce, pickActions, renderPlanHtml, type PreviewMode, type RunResults } from './planView';
 
-/** The preview webview: tick what should run, or read a compare / results list. */
+/** The preview webview: tick what should run, or read the results list. (Compare results go to the Compare view.) */
 export class PlanPreview {
   /** Shows the plan with tick boxes. Resolves to the ticked actions, or undefined when cancelled or closed. */
   choose(plan: Plan): Promise<PlanAction[] | undefined> {
@@ -21,11 +21,6 @@ export class PlanPreview {
       });
       panel.onDidDispose(() => finish(undefined));
     });
-  }
-
-  /** Read-only list (Compare Project). */
-  show(plan: Plan): void {
-    this.closeable(this.open(plan, 'readonly'));
   }
 
   /** What ran and what failed. */

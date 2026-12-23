@@ -12,16 +12,28 @@ export interface TunerOptions {
   recheckEvery?: number;
   /** A different level must be this much faster to switch (0.1 = 10%). */
   margin?: number;
+  /** Fixed cost of one file, in bytes of work (round trips, open, close, rename). Default 64 KB. */
+  perFileBytes?: number;
   now?: () => number;
 }
 
 type Phase = 'measureFirst' | 'measureSecond' | 'settled';
 
+/** Default fixed cost of one file, in bytes of work. */
+export const PER_FILE_BYTES = 64 * 1024;
+
+interface Sample {
+  at: number;
+  /** Bytes moved + the fixed per-file cost. */
+  work: number;
+}
+
 /**
  * Picks how many files move at once, for one profile, for this session only.
  * - Server refusals (busy, too many open files): halve at once and never go above that again this session.
- * - Speed: while the queue has a backlog, measure files/second at the current level and at the other
+ * - Speed: while the queue has a backlog, measure work/second at the current level and at the other
  *   level (half, or double up to the cap), keep the faster one, and check again every `recheckEvery` files.
+ *   Work = bytes moved + a fixed cost per file, so a window of big files and one of small files compare fairly.
  * Only completions made while every slot was busy are counted, so small runs never skew it.
  */
 export class ConcurrencyTuner {
@@ -30,12 +42,13 @@ export class ConcurrencyTuner {
   private phase: Phase = 'measureFirst';
   private firstLevel = 0;
   private firstRate = 0;
-  private samples: number[] = [];
+  private samples: Sample[] = [];
   private warmup = 0;
   private sinceSettled = 0;
   private readonly window: number;
   private readonly recheckEvery: number;
   private readonly margin: number;
+  private readonly perFile: number;
   private readonly now: () => number;
 
   constructor(private readonly opts: TunerOptions) {
@@ -44,6 +57,7 @@ export class ConcurrencyTuner {
     this.window = opts.window ?? 12;
     this.recheckEvery = opts.recheckEvery ?? 150;
     this.margin = opts.margin ?? 0.1;
+    this.perFile = Math.max(1, opts.perFileBytes ?? PER_FILE_BYTES);
     this.now = opts.now ?? Date.now;
   }
 
@@ -63,8 +77,16 @@ export class ConcurrencyTuner {
     this.restart(before);
   }
 
-  /** A transfer finished. `saturated`: every slot was busy and more files were waiting. */
-  onDone(saturated: boolean): void {
+  /** Pause or resume: drop the partial sample so the paused time isn't measured as slow transfers. */
+  resetSample(): void {
+    this.samples = [];
+  }
+
+  /**
+   * A transfer finished. `saturated`: every slot was busy and more files were waiting.
+   * `bytes`: what it moved (left out for deletes, skips and failures: then only the per-file cost counts).
+   */
+  onDone(saturated: boolean, bytes?: number): void {
     if (!saturated) {
       this.samples = [];
       return;
@@ -77,10 +99,12 @@ export class ConcurrencyTuner {
       if (++this.sinceSettled >= this.recheckEvery) this.restart(this.level);
       return;
     }
-    this.samples.push(this.now());
+    this.samples.push({ at: this.now(), work: this.perFile + Math.max(0, bytes ?? 0) });
     if (this.samples.length < this.window + 1) return;
-    const span = this.samples[this.samples.length - 1] - this.samples[0];
-    const rate = span > 0 ? (this.window * 1000) / span : Number.POSITIVE_INFINITY;
+    const span = this.samples[this.samples.length - 1].at - this.samples[0].at;
+    // The first completion only marks the start of the window.
+    const work = this.samples.slice(1).reduce((sum, x) => sum + x.work, 0);
+    const rate = span > 0 ? (work * 1000) / span : Number.POSITIVE_INFINITY;
     this.samples = [];
 
     if (this.phase === 'measureFirst') {
@@ -99,10 +123,11 @@ export class ConcurrencyTuner {
     const secondLevel = this.level;
     const keepSecond = rate > this.firstRate * (1 + this.margin);
     const chosen = keepSecond ? secondLevel : this.firstLevel;
-    const fmt = (r: number) => (Number.isFinite(r) ? r.toFixed(1) : 'instant');
+    const fmt = (r: number) => (Number.isFinite(r) ? (r / 1e6).toFixed(2) : 'instant');
     if (chosen !== this.firstLevel) {
       this.opts.logger.info(
-        `${this.opts.label}: ${chosen} files at once is faster than ${this.firstLevel} (${fmt(rate)} vs ${fmt(this.firstRate)} files/s); using ${chosen}.`,
+        `${this.opts.label}: ${chosen} files at once is faster than ${this.firstLevel} ` +
+          `(${fmt(rate)} vs ${fmt(this.firstRate)} MB/s, counting ${Math.round(this.perFile / 1024)} KB per file); using ${chosen}.`,
       );
     }
     this.settle(chosen);

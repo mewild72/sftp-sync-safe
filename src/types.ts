@@ -51,6 +51,13 @@ export interface DeployConfig {
   markerPath?: string;
 }
 
+export interface RemoteExplorerConfig {
+  /** Gitignore-style patterns, relative to remotePath, of entries hidden in the Remote Explorer. */
+  filesExclude: string[];
+  /** Sort order of this config among several in the Remote Explorer (lower first; ties keep file order). */
+  order: number;
+}
+
 /** One fully resolved profile: root keys merged with the active profile's keys, defaults applied. */
 export interface ResolvedConfig {
   /** Display name of the config (the "name" key, or the folder name). */
@@ -101,6 +108,11 @@ export interface ResolvedConfig {
   /** 'auto' = ask the server for sha256 over SSH when allowed, 'off' = size/time only. */
   remoteHash: 'auto' | 'off';
   deploy: DeployConfig;
+  remoteExplorer: RemoteExplorerConfig;
+  /** Mode set on every uploaded file (old key "filePerm", e.g. 0o644). Undefined = leave it to the server. */
+  filePerm?: number;
+  /** Mode set on every folder the extension creates on the server (old key "dirPerm", e.g. 0o755). */
+  dirPerm?: number;
 
   /** Keys found in the file that this version doesn't use; shown once as a warning. */
   unknownKeys: string[];
@@ -164,6 +176,8 @@ export interface RemoteStat {
   type: EntryType;
   size: number;
   mtime: number;
+  /** Permission bits (mode & 0o7777) when the protocol reports them (SFTP); undefined otherwise. */
+  mode?: number;
 }
 
 /**
@@ -190,6 +204,10 @@ export interface RemoteFs {
   hashFiles?(paths: string[]): Promise<Map<string, string> | undefined>;
   /** Server clock now, in ms, measured by writing a temp file. Undefined when not possible. */
   serverNow?(probeDir: string): Promise<number | undefined>;
+  /** Sets permission bits (e.g. 0o644). Missing when the protocol has no way to do it. */
+  chmod?(path: string, mode: number): Promise<void>;
+  /** True when stat() is cheap and fills `mode`, so a file's mode can be read before replacing it. */
+  readonly reportsMode?: boolean;
   /** SFTP: the server's key, "SHA256:... (ssh-ed25519), saved earlier", as checked at connect. */
   readonly serverIdentity?: string;
   close(): Promise<void>;
@@ -295,6 +313,8 @@ export interface TransferJob {
   source: JobSource;
   /** Upload only: a scan just found no such file on the server, so no temp file is needed. */
   remoteMissing?: boolean;
+  /** Bytes the transfer is expected to move (from the plan), for the speed tuner. Unknown = per-file cost only. */
+  size?: number;
 }
 
 export interface QueueProgress {
@@ -302,6 +322,8 @@ export interface QueueProgress {
   total: number;
   failed: number;
   current?: string;
+  /** Present (true) only while the queue is paused. */
+  paused?: true;
 }
 
 export interface HistoryEntry {
@@ -334,9 +356,17 @@ export interface RecentWrites {
   isRecent(localAbsPath: string): boolean;
 }
 
+/** What an overwrite question is about, beyond the profile and rel. */
+export interface OverwriteContext {
+  /** The file about to be uploaded, when it isn't the working copy (remote editor save, committed-only deploy). */
+  localFile?: string;
+  /** Absolute server path, for files outside remotePath; rel is then that same path. */
+  remotePath?: string;
+}
+
 /** Asked when an upload would overwrite a server file that changed since we last saw it. */
 export interface ConflictResolver {
-  resolveOverwrite(cfg: ResolvedConfig, rel: string): Promise<'overwrite' | 'skip'>;
+  resolveOverwrite(cfg: ResolvedConfig, rel: string, ctx?: OverwriteContext): Promise<'overwrite' | 'skip'>;
 }
 
 /** Remembers the active profile per config (workspaceState in the editor). */
