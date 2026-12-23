@@ -8,11 +8,20 @@ import {
   type TransferJob,
 } from '../types';
 
-export type RunResult = 'ok' | 'skipped' | 'failed';
+export type RunResult = 'ok' | 'skipped' | 'failed' | 'busy';
 
 export interface QueueOptions {
   force?: boolean;
   commit?: string;
+  /** Set by the queue: on the first try a busy-server refusal comes back as 'busy' and is retried once. */
+  retryIfBusy?: boolean;
+}
+
+/** Decides how many jobs run at once (ConcurrencyTuner). */
+export interface ConcurrencyControl {
+  readonly current: number;
+  onDone(saturated: boolean): void;
+  onRefusal(): void;
 }
 
 export interface JobRunner {
@@ -40,6 +49,7 @@ class Batch {
   settle(rel: string, result: RunResult): void {
     if (result === 'ok') this.summary.ok++;
     else if (result === 'skipped') this.summary.skipped++;
+    // 'busy' never reaches a batch: the queue turns it into a retry, then 'failed' if it happens again.
     else this.summary.failed.push(rel);
     if (--this.left === 0) this.resolveFn(this.summary);
   }
@@ -88,7 +98,13 @@ export class TransferQueue {
     private readonly runner: JobRunner,
     private readonly concurrency: number,
     private readonly logger: Logger,
+    private readonly control?: ConcurrencyControl,
   ) {}
+
+  /** Jobs allowed to run at once now. */
+  private get limit(): number {
+    return Math.max(1, this.control ? Math.min(this.control.current, this.concurrency) : this.concurrency);
+  }
 
   add(jobs: TransferJob[], opts: QueueOptions = {}): Promise<QueueSummary> {
     if (this.waiting.length === 0 && this.running.size === 0) this.progress = { done: 0, total: 0, failed: 0 };
@@ -99,9 +115,11 @@ export class TransferQueue {
       const existing = this.waiting.find((e) => keyOf(e.job) === key);
       if (existing) {
         existing.batches.push(batch);
-        existing.opts = { force: existing.opts.force || opts.force, commit: opts.commit ?? existing.opts.commit };
+        // Keep "not on the server" only when every request for this file says so.
+        if (existing.job.remoteMissing && !job.remoteMissing) existing.job = { ...existing.job, remoteMissing: undefined };
+        existing.opts = { force: existing.opts.force || opts.force, commit: opts.commit ?? existing.opts.commit, retryIfBusy: existing.opts.retryIfBusy };
       } else {
-        this.waiting.push({ job, opts: { ...opts }, batches: [batch], priority: priorityOf(job) });
+        this.waiting.push({ job, opts: { ...opts, retryIfBusy: true }, batches: [batch], priority: priorityOf(job) });
         this.progress.total++;
       }
     }
@@ -112,7 +130,15 @@ export class TransferQueue {
 
   /** Runs the ticked actions of a plan. */
   runPlan(plan: Plan, source: JobSource, opts?: QueueOptions): Promise<QueueSummary> {
-    const jobs = plan.actions.filter((a) => a.checked).map((a) => ({ kind: a.kind, rel: a.rel, source }));
+    const jobs: TransferJob[] = plan.actions
+      .filter((a) => a.checked)
+      .map((a) => ({
+        kind: a.kind,
+        rel: a.rel,
+        source,
+        // A file the scan found only locally isn't on the server: it can be uploaded without a temp file.
+        ...(a.kind === 'upload' && a.category === 'onlyLocal' ? { remoteMissing: true } : {}),
+      }));
     return this.add(jobs, opts);
   }
 
@@ -168,7 +194,7 @@ export class TransferQueue {
   }
 
   private pump(): void {
-    while (this.running.size < Math.max(1, this.concurrency)) {
+    while (this.running.size < this.limit) {
       const entry = this.next();
       if (!entry) return;
       this.waiting.splice(this.waiting.indexOf(entry), 1);
@@ -193,6 +219,14 @@ export class TransferQueue {
       }
     }
     this.running.delete(keyOf(entry.job));
+    if (result === 'busy') {
+      // The server refused for load: fewer at once, and this job goes back to the front once.
+      this.control?.onRefusal();
+      this.waiting.unshift({ ...entry, opts: { ...entry.opts, retryIfBusy: false } });
+      this.pump();
+      return;
+    }
+    this.control?.onDone(this.running.size + 1 >= this.limit && this.waiting.length > 0);
     this.progress.done++;
     if (result === 'failed') this.progress.failed++;
     if (this.running.size === 0 && this.waiting.length === 0) this.progress.current = undefined;

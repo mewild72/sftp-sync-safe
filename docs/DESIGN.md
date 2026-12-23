@@ -30,7 +30,7 @@ secureOptions, connectTimeout (10000), remotePath ("/"), context (subfolder of t
 uploadOnSave (false), downloadOnOpen (false | true | "confirm"), ignore (default [".vscode", ".git", ".DS_Store"]),
 ignoreFile, uploadIgnore ([]), downloadIgnore ([]), watcher { files, autoUpload (true), autoDelete (false) } (root-level
 only), syncOption { delete, skipCreate, ignoreExisting, update } (all default false), profiles { name: partial config },
-defaultProfile, concurrency (4 SFTP / 2 FTP). Accepted and ignored with no error: remoteTimeOffsetInHours (clock offset is
+defaultProfile, concurrency (8 SFTP / 2 FTP). Accepted and ignored with no error: remoteTimeOffsetInHours (clock offset is
 measured), useTempFile/openSsh (atomic upload replaces them), limitOpenFilesOnRemote, sshConfigPath, sshCustomParams,
 remoteExplorer, filePerm, dirPerm.
 New keys: live (false), liveGuard { uploadOnSave: "allow", watcher: "allow", bulk: "ask" } (only used when live),
@@ -77,6 +77,8 @@ the run is bulk. When not needed, the plan runs straight away and the result lis
 Download Project uses the compare rules (no syncOption). Compare Project shows the plan, never runs it.
 
 ## Transfers (Executor)
+- New files (a fresh scan found none on the server, or the overwrite check's stat found none) skip the temp file:
+  nothing old can be seen half-replaced, and it saves the rename round trip.
 - Upload: if checkBeforeOverwrite and a record exists, stat remote; if size/mtime differ from the record, ask
   ConflictResolver (overwrite | skip). Unchanged skip: if local sha256 == Rec.localHash and remote unchanged -> skip.
 - atomicUpload: upload to `<dir>/.<name>.sftp-tmp-<random>`, then rename onto the target. If the rename fails with
@@ -85,6 +87,14 @@ Download Project uses the compare rules (no syncOption). Compare Project shows t
 - Download: to `<localdir>/.<name>.sftp-tmp-<random>` then fs.rename; RecentWrites.mark(target) before the rename.
 - After each successful transfer: stat both sides, write a FileRecord (StateStore), append HistoryEntry.
 - Deletes: remote remove / local unlink (to OS trash is UI's job, not here); record deleted.
+
+## Speed (ConcurrencyTuner)
+- One tuner per profile, this session only, shared by that profile's queues. Starts at cfg.concurrency (the cap).
+- A busy-server refusal (isServerBusy: UNKNOWN code with Failure / too many / channel open / 421...) halves the level
+  at once and lowers the cap for the session; the job goes back to the front of the queue once, then fails normally.
+- While every slot is busy and files are waiting, files/second is measured over a window at the current level and at
+  the other level (half, or double up to the cap); the other level is kept only if more than 10% faster. Files that
+  started at the previous level are not counted. Re-checked every 150 counted files.
 
 ## Queue (TransferQueue)
 - One queue per profileKey. add(jobs) dedupes by (kind, rel) while waiting. Order: mkdir* first, then transfers,

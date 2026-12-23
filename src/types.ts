@@ -279,6 +279,8 @@ export interface TransferJob {
   kind: ActionKind;
   rel: string;
   source: JobSource;
+  /** Upload only: a scan just found no such file on the server, so no temp file is needed. */
+  remoteMissing?: boolean;
 }
 
 export interface QueueProgress {

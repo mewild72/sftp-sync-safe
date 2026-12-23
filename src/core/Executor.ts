@@ -18,13 +18,17 @@ import {
 } from '../types';
 import { normalizeRel, toLocal, toRemote } from './paths';
 import { sha256File } from './hash';
+import { isServerBusy } from '../remote/errors';
 
-export type JobResult = 'ok' | 'skipped' | 'failed';
+/** 'busy': the server refused for load; the queue retries it once with fewer files at once. */
+export type JobResult = 'ok' | 'skipped' | 'failed' | 'busy';
 
 export interface ExecutorJob {
   kind: ActionKind;
   rel: string;
   source: JobSource;
+  /** Upload only: the server has no file at this path (from a fresh scan). */
+  remoteMissing?: boolean;
 }
 
 export interface ExecutorOptions {
@@ -32,6 +36,8 @@ export interface ExecutorOptions {
   force?: boolean;
   /** Git commit written to history (deploys). */
   commit?: string;
+  /** First try: report a busy-server refusal as 'busy' (no history line) so the queue can retry it. */
+  retryIfBusy?: boolean;
 }
 
 export interface ExecutorDeps {
@@ -49,7 +55,7 @@ export interface ExecutorDeps {
 
 /** Outcome of one job before it is logged; message is plain words. */
 interface Outcome {
-  result: JobResult;
+  result: Exclude<JobResult, 'busy'>;
   message?: string;
 }
 
@@ -134,9 +140,13 @@ export class Executor {
     const rel = normalizeRel(job.rel) + (isDirRel(job.rel) && job.rel !== '/' ? '/' : '');
     let outcome: Outcome;
     try {
-      outcome = await this.dispatch(job.kind, rel, opts);
+      outcome = await this.dispatch(job.kind, rel, opts, job.remoteMissing === true);
     } catch (err) {
       if (codeOf(err) === 'CANCELLED') throw err;
+      if (opts.retryIfBusy && isServerBusy(err)) {
+        this.deps.logger.info(`Server busy on ${rel}; will retry with fewer files at once.`);
+        return 'busy';
+      }
       const where = err instanceof JobError ? err.where : this.defaultWhere(job.kind, rel);
       const reason = err instanceof JobError ? err.reason : plainReason(err);
       outcome = { result: 'failed', message: `${VERB[job.kind]} failed: ${reason} on ${where}` };
@@ -146,10 +156,10 @@ export class Executor {
     return outcome.result;
   }
 
-  private dispatch(kind: ActionKind, rel: string, opts: ExecutorOptions): Promise<Outcome> {
+  private dispatch(kind: ActionKind, rel: string, opts: ExecutorOptions, remoteMissing: boolean): Promise<Outcome> {
     switch (kind) {
       case 'upload':
-        return this.upload(rel, opts);
+        return this.upload(rel, opts, remoteMissing);
       case 'download':
         return this.download(rel);
       case 'deleteRemote':
@@ -186,7 +196,7 @@ export class Executor {
 
   // ------------------------------------------------------------ upload
 
-  private async upload(rel: string, opts: ExecutorOptions): Promise<Outcome> {
+  private async upload(rel: string, opts: ExecutorOptions, remoteMissing: boolean): Promise<Outcome> {
     const remote = toRemote(this.cfg, rel);
     const localFile = (await this.deps.contentFor?.(rel)) ?? toLocal(this.cfg, rel);
     const lst = await fsp.stat(localFile).catch((e) => {
@@ -195,8 +205,10 @@ export class Executor {
     if (!lst.isFile()) throw new JobError('not a file', localFile);
 
     const rec = this.deps.state.get(this.deps.profileKey, rel);
+    let isNew = remoteMissing;
     if (rec) {
       const rs = await this.deps.conn.run((fs) => fs.stat(remote));
+      if (!rs) isNew = true;
       const serverSame = !!rs && rs.size === rec.remoteSize && rs.mtime === rec.remoteMtime;
       if (serverSame && !opts.force && (await sha256File(localFile)) === rec.localHash) {
         return { result: 'skipped', message: 'unchanged since last upload' };
@@ -208,16 +220,20 @@ export class Executor {
     }
 
     const rs = await this.deps.conn.run(async (fs) => {
-      await this.putFile(fs, localFile, remote);
+      await this.putFile(fs, localFile, remote, isNew);
       return fs.stat(remote);
     });
     await this.saveRecord(rel, rs, localFile);
     return { result: 'ok' };
   }
 
-  /** Atomic (temp + rename) or direct upload, creating the parent folder when missing. */
-  private async putFile(fs: RemoteFs, localFile: string, remote: string): Promise<void> {
-    if (!this.cfg.atomicUpload || this.atomicBroken) {
+  /**
+   * Atomic (temp + rename) or direct upload, creating the parent folder when missing.
+   * A new file goes straight on: there is no old version a visitor could see half-replaced,
+   * and it saves the rename round trip.
+   */
+  private async putFile(fs: RemoteFs, localFile: string, remote: string, isNew: boolean): Promise<void> {
+    if (!this.cfg.atomicUpload || this.atomicBroken || isNew) {
       await this.withParent(fs, remote, () => fs.upload(localFile, remote));
       return;
     }

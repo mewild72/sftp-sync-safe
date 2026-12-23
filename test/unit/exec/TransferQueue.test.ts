@@ -7,6 +7,7 @@ import { MemoryLogger } from '../../helpers/fakes';
 /** Runner whose jobs finish only when the test releases them. */
 class ManualRunner {
   started: string[] = [];
+  jobs: TransferJob[] = [];
   opts: QueueOptions[] = [];
   active = 0;
   maxActive = 0;
@@ -17,6 +18,7 @@ class ManualRunner {
   run(job: TransferJob, opts?: QueueOptions): Promise<RunResult> {
     const id = `${job.kind}:${job.rel}`;
     this.started.push(id);
+    this.jobs.push(job);
     this.opts.push(opts ?? {});
     this.active++;
     this.maxActive = Math.max(this.maxActive, this.active);
@@ -222,4 +224,35 @@ describe('TransferQueue', () => {
     expect(await q.add([j('upload', 'a'), j('upload', 'b')])).toEqual({ ok: 0, skipped: 2, failed: [] });
     expect(r.started).toEqual(['upload:a']);
   });
+
+  it('runPlan marks uploads of files found only locally as new on the server', async () => {
+    const r = new ManualRunner();
+    r.auto = true;
+    const q = new TransferQueue(r, 4, new MemoryLogger());
+    const plan: Plan = {
+      title: 't', direction: 'upload', needsConfirm: false,
+      counts: { newOnServer: 0, changedOnServer: 0, changedInBoth: 0, changedLocally: 1, onlyLocal: 1, same: 0 },
+      actions: [
+        { kind: 'upload', rel: 'new.php', category: 'onlyLocal', checked: true },
+        { kind: 'upload', rel: 'edited.php', category: 'changedLocally', checked: true },
+      ],
+    };
+    await q.runPlan(plan, 'sync');
+    expect(r.jobs.find((x) => x.rel === 'new.php')?.remoteMissing).toBe(true);
+    expect(r.jobs.find((x) => x.rel === 'edited.php')?.remoteMissing).toBeUndefined();
+  });
+
+  it('a merged duplicate keeps "new on server" only if both requests say so', async () => {
+    const r = new ManualRunner();
+    const q = new TransferQueue(r, 1, new MemoryLogger());
+    const blocker = q.add([j('upload', 'busy')]);
+    await tick();
+    const a = q.add([{ ...j('upload', 'x.php'), remoteMissing: true }]);
+    const b = q.add([j('upload', 'x.php')]);
+    r.auto = true;
+    r.releaseAll();
+    await Promise.all([blocker, a, b]);
+    expect(r.jobs.find((x) => x.rel === 'x.php')?.remoteMissing).toBeUndefined();
+  });
 });
+

@@ -325,3 +325,48 @@ describe('Executor deletes and folders', () => {
     expect(history.entries[0].message).toBe('Create folder on server failed: permission denied on /srv/site/x');
   });
 });
+
+describe('Executor upload of new files', () => {
+  it('a file a scan found missing on the server goes straight on, no temp file', async () => {
+    await writeLocal('new.php', 'x');
+    expect(await make().run({ kind: 'upload', rel: 'new.php', source: 'sync', remoteMissing: true })).toBe('ok');
+    expect(remote.get('/srv/site/new.php')).toBe('x');
+    expect(tmpCalls()).toEqual([]);
+    expect(remote.calls.some((c) => c.startsWith('rename'))).toBe(false);
+  });
+
+  it('a file with a record that is gone from the server goes straight on', async () => {
+    await writeLocal('gone.php', 'y');
+    state.set(KEY, 'gone.php', { remoteSize: 1, remoteMtime: 1, localSize: 1, localMtime: 1, localHash: 'h', at: 1 });
+    expect(await make().run({ kind: 'upload', rel: 'gone.php', source: 'save' })).toBe('ok');
+    expect(remote.get('/srv/site/gone.php')).toBe('y');
+    expect(tmpCalls()).toEqual([]);
+  });
+
+  it('a file already on the server still uses the temp file', async () => {
+    remote.put('/srv/site/old.php', 'old');
+    await writeLocal('old.php', 'new');
+    expect(await make().run({ kind: 'upload', rel: 'old.php', source: 'save' })).toBe('ok');
+    expect(remote.get('/srv/site/old.php')).toBe('new');
+    expect(tmpCalls().length).toBeGreaterThan(0);
+  });
+
+  it('a new file in a missing folder still creates the folder', async () => {
+    await writeLocal('deep/dir/n.php', 'z');
+    expect(await make().run({ kind: 'upload', rel: 'deep/dir/n.php', source: 'sync', remoteMissing: true })).toBe('ok');
+    expect(remote.get('/srv/site/deep/dir/n.php')).toBe('z');
+  });
+});
+
+describe('Executor busy server', () => {
+  it('reports busy (no history line) when the queue allows a retry, failed otherwise', async () => {
+    await writeLocal('b.php', 'x');
+    remote.failOn.set('/srv/site/b.php', new RemoteError('UNKNOWN', 'Upload failed: the server refused (Failure) on /srv/site/b.php'));
+    const ex = make({ atomicUpload: false });
+    expect(await ex.run({ kind: 'upload', rel: 'b.php', source: 'sync' }, { retryIfBusy: true })).toBe('busy');
+    expect(history.entries).toHaveLength(0);
+    remote.failOn.set('/srv/site/b.php', new RemoteError('UNKNOWN', 'Upload failed: the server refused (Failure) on /srv/site/b.php'));
+    expect(await ex.run({ kind: 'upload', rel: 'b.php', source: 'sync' }, { retryIfBusy: false })).toBe('failed');
+    expect(history.entries.at(-1)?.result).toBe('failed');
+  });
+});

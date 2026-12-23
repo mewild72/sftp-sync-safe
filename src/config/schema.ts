@@ -267,7 +267,7 @@ class ConfigBuilder {
         ignoreExisting: (syncOption.ignoreExisting as boolean | undefined) ?? false,
         update: (syncOption.update as boolean | undefined) ?? false,
       },
-      concurrency: (v.concurrency as number | undefined) ?? (isFtp ? 2 : 4),
+      concurrency: (v.concurrency as number | undefined) ?? (isFtp ? 2 : 8),
       idleTimeout: (v.idleTimeout as number | undefined) ?? 600,
       live: (v.live as boolean | undefined) ?? false,
       liveGuard: {

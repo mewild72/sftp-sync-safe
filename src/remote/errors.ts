@@ -67,6 +67,15 @@ export function connectError(err: unknown, where: string, timeoutMs: number): Re
   return new RemoteError('CONNECT_FAILED', `Could not connect to ${where}: ${msg}`);
 }
 
+/**
+ * True when the server refused because it is busy or out of handles (too many open files or channels,
+ * FTP 421), so trying again with fewer files at once can help. Login and permission errors never count.
+ */
+export function isServerBusy(err: unknown): boolean {
+  if (!(err instanceof RemoteError) || err.code !== 'UNKNOWN') return false;
+  return /\bfailure\b|too many|channel open|resource|EMFILE|ENFILE|\b421\b|try again|busy/i.test(err.message);
+}
+
 /** True for errors that mean the connection itself is gone (worth a reconnect). */
 export function isConnectionLoss(err: unknown): boolean {
   return err instanceof RemoteError && (err.code === 'CONNECT_FAILED' || err.code === 'TIMEOUT');
