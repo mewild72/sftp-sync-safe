@@ -70,6 +70,10 @@ export class FtpFs implements RemoteFs {
       if (password === undefined) throw new RemoteError('CANCELLED', 'Connect cancelled: no password given');
     }
     if (cfg.secure === 'control') logger.warn('FTP "secure": "control" is not supported here; using full explicit TLS.');
+    // basic-ftp checks the server's TLS certificate by default; only the user's own secureOptions can turn that off.
+    if (cfg.secure && (cfg.secureOptions as { rejectUnauthorized?: unknown } | undefined)?.rejectUnauthorized === false) {
+      logger.warn(`${where}: "secureOptions.rejectUnauthorized" is false, so the server's certificate is not checked and the connection could be intercepted.`);
+    }
     const client = makeClient(cfg.connectTimeout);
     try {
       await client.access(ftpAccessOptions(cfg, password));

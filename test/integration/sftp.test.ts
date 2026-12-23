@@ -9,7 +9,7 @@ import { remoteFsFactory } from '../../src/remote/factory';
 import { SftpFs } from '../../src/remote/SftpFs';
 import { RemoteError, type ResolvedConfig } from '../../src/types';
 import { makeConfig } from '../helpers/config';
-import { MemoryLogger, ScriptedPrompter } from '../helpers/fakes';
+import { MemoryLogger, ScriptedPrompter, trustAnyHostKey } from '../helpers/fakes';
 import { startSftpTestServer, type SftpTestServer } from './helpers/sftpTestServer';
 
 /** Stand-in for SecretResolver: plain values from the config. */
@@ -44,7 +44,7 @@ describe('SftpFs against a local test server', () => {
     makeConfig({ host: srv.host, port: srv.port, username: srv.username, password: srv.password, remotePath: '/', ...over });
 
   async function connect(over: Partial<ResolvedConfig> = {}, prompter = new ScriptedPrompter(), logger = new MemoryLogger()) {
-    const f = await SftpFs.connect(cfgFor(over), plainSecrets, prompter, logger);
+    const f = await SftpFs.connect(cfgFor(over), plainSecrets, prompter, logger, trustAnyHostKey);
     open.push(f);
     return f;
   }
@@ -252,7 +252,7 @@ describe('SftpFs hash fallback', () => {
     const srv = await startSftpTestServer({ sha256: false });
     const cfg = makeConfig({ host: srv.host, port: srv.port, username: srv.username, password: srv.password });
     const logger = new MemoryLogger();
-    const f = await SftpFs.connect(cfg, plainSecrets, new ScriptedPrompter(), logger);
+    const f = await SftpFs.connect(cfg, plainSecrets, new ScriptedPrompter(), logger, trustAnyHostKey);
     try {
       await fs.writeFile(srv.local('/a'), 'a');
       expect(await f.hashFiles(['/a'])).toBeUndefined();
@@ -269,7 +269,7 @@ describe('SftpFs hash fallback', () => {
   it('exec refused (sftp-only account) -> undefined', async () => {
     const srv = await startSftpTestServer({ noExec: true });
     const cfg = makeConfig({ host: srv.host, port: srv.port, username: srv.username, password: srv.password });
-    const f = await SftpFs.connect(cfg, plainSecrets, new ScriptedPrompter(), new MemoryLogger());
+    const f = await SftpFs.connect(cfg, plainSecrets, new ScriptedPrompter(), new MemoryLogger(), trustAnyHostKey);
     try {
       expect(await f.hashFiles(['/a'])).toBeUndefined();
       expect(await f.stat('/')).toBeDefined(); // connection still fine
@@ -294,7 +294,7 @@ describe('ManagedConnection over the real server', () => {
 
   it('runs parallel uploads on one SSH connection, reconnects after a drop', async () => {
     const logger = new MemoryLogger();
-    const manager = new ConnectionManager(remoteFsFactory(plainSecrets, new ScriptedPrompter(), logger), logger);
+    const manager = new ConnectionManager(remoteFsFactory(plainSecrets, new ScriptedPrompter(), logger, trustAnyHostKey), logger);
     const cfg = makeConfig({ host: srv.host, port: srv.port, username: srv.username, password: srv.password, concurrency: 3 });
     const conn = manager.get(cfg);
     expect(conn).toBeInstanceOf(ManagedConnection);
@@ -324,7 +324,7 @@ describe('ManagedConnection over the real server', () => {
 
   it('wrong password through the manager: one try, AUTH_FAILED', async () => {
     const logger = new MemoryLogger();
-    const manager = new ConnectionManager(remoteFsFactory(plainSecrets, new ScriptedPrompter(), logger), logger);
+    const manager = new ConnectionManager(remoteFsFactory(plainSecrets, new ScriptedPrompter(), logger, trustAnyHostKey), logger);
     const cfg = makeConfig({ host: srv.host, port: srv.port, username: srv.username, password: 'bad' });
     const before = srv.stats.connections;
     await expect(manager.get(cfg).run((f) => f.stat('/'))).rejects.toMatchObject({ code: 'AUTH_FAILED' });

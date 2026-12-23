@@ -112,6 +112,23 @@ Download Project uses the compare rules (no syncOption). Compare Project shows t
 - Lazy connect. Reconnect on drop with waits 2, 4, 8, 16, 32 s (cap 60), max 5 tries, then a clear error.
   AUTH_FAILED is never retried. Close after idleTimeout seconds unused.
 
+## Server identity (SFTP host keys)
+- Every SSH endpoint (each hop and the target) is checked through ssh2's `hostVerifier` by `HostKeyVerifier`
+  (src/remote), before any password or key is sent. hostId = `${host lowercased}:${port}`; fingerprint =
+  `SHA256:<base64 without padding>` of the key blob, shown with the key type.
+- Order: a key marked `@revoked` in known_hosts -> refused, no question. A matching key in known_hosts
+  (`KnownHostsFiles`, read only: plain, hashed `|1|salt|hash`, `[host]:port`, wildcards/negation; `@cert-authority`
+  lines ignored) or in the `HostKeyStore` (globalState, per machine) -> connect silently. No record of that key type
+  anywhere -> modal "Trust and connect" / "Cancel"; trust stores it. A different key -> modal warning with old and new
+  fingerprints, "Cancel" first, "Trust the new key" replaces it.
+- Refusal = `HostKeyError` (RemoteError code CANCELLED: never retried) with problem unknown | changed | revoked.
+  Test Connection shows it as its own failed "Server identity" step with advice; a trusted key shows as an ok step.
+- One question at a time per host and key: parallel connects wait for the same answer. Trust is remembered for the
+  session even if the store can't be written. ssh2's handshake timer is paused while the question is open.
+- `SFTP: Forget Server Identity` (sftpSafe.forgetHostKey) removes a stored key. known_hosts is never written.
+- FTPS: basic-ftp checks TLS certificates by default; only the user's `secureOptions.rejectUnauthorized: false`
+  turns that off, and then a warning is logged.
+
 ## Git deploy (src/git)
 - Marker `.sftp-deploy.json` = DeployMarker JSON, at deploy.markerPath or `posix.dirname(remotePath)/.sftp-deploy.json`
   (fallback `remotePath/.sftp-deploy.json` + warning when the parent isn't writable).
@@ -157,7 +174,7 @@ Download Project uses the compare rules (no syncOption). Compare Project shows t
 ### src/remote
 - `connectOptions.ts`: `buildSshConfig(cfg, secrets: SecretResolver, prompter: Prompter): Promise<ssh2.ConnectConfig[]>`
   (hops first, target last; privateKey read from privateKeyPath with ~ expanded; agent: "pageant" on Windows or a socket path, or `$SSH_AUTH_SOCK`).
-- `SftpFs.ts`: `class SftpFs implements RemoteFs { static connect(cfg: ResolvedConfig, secrets: SecretResolver, prompter: Prompter, logger: Logger): Promise<SftpFs> }`
+- `SftpFs.ts`: `class SftpFs implements RemoteFs { static connect(cfg: ResolvedConfig, secrets: SecretResolver, prompter: Prompter, logger: Logger, hostKeys: HostKeyCheck): Promise<SftpFs> }`
   Supports hops (forwardOut chain), interactiveAuth via prompter, hashFiles via exec `sha256sum` in batches (respect
   cfg.remoteHash), serverNow via temp file in probeDir.
 - `FtpFs.ts`: `class FtpFs implements RemoteFs { static connect(cfg, secrets, prompter, logger): Promise<FtpFs> }` using basic-ftp; hashFiles undefined.
@@ -225,7 +242,7 @@ Download Project uses the compare rules (no syncOption). Compare Project shows t
 ### src/ui (vscode only) and src/extension.ts
 Commands (ids `sftpSafe.*`, titles "SFTP: ..."): config, setProfile, upload, download, uploadActiveFile,
 downloadActiveFile, uploadProject, downloadProject, compareProject, syncLocalToRemote, syncRemoteToLocal, syncBoth,
-uploadChangedFiles, diffWithRemote, deployCommit, rollback, whatsLive, checkDrift, forgetPassword, migrateSecrets,
+uploadChangedFiles, diffWithRemote, deployCommit, rollback, whatsLive, checkDrift, forgetPassword, forgetHostKey, migrateSecrets,
 showQueue, cancelQueue, showHistory, showOutput, remoteExplorer.refresh, remoteExplorer.openRemote,
 remoteExplorer.editInLocal, remoteExplorer.download, remoteExplorer.delete, remoteExplorer.newFile,
 remoteExplorer.newFolder.

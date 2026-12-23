@@ -1,4 +1,6 @@
-import type { ConflictResolver, HistoryEntry, HistoryLog, Logger, Prompter, SecretStore, FileRecord, StateStore } from '../../src/types';
+import type { ConflictResolver, HistoryEntry, HistoryLog, HostKeyStore, Logger, Prompter, SecretStore, FileRecord, StateStore } from '../../src/types';
+import { fingerprintOf, hostIdOf, type HostKeyCheck } from '../../src/remote/HostKeyVerifier';
+import { keyTypeOfBlob } from '../../src/remote/KnownHosts';
 
 export class MemoryLogger implements Logger {
   lines: string[] = [];
@@ -42,3 +44,18 @@ export class FixedConflicts implements ConflictResolver {
   constructor(public answer: 'overwrite' | 'skip' = 'skip') {}
   async resolveOverwrite(_cfg: unknown, rel: string) { this.asked.push(rel); return this.answer; }
 }
+
+export class MemoryHostKeys implements HostKeyStore {
+  map = new Map<string, string>();
+  async get(id: string) { return this.map.get(id); }
+  async set(id: string, fp: string) { this.map.set(id, fp); }
+  async delete(id: string) { this.map.delete(id); }
+  async list() { return [...this.map.keys()]; }
+}
+
+/** Trusts every server key: for tests that are not about server identity. */
+export const trustAnyHostKey: HostKeyCheck = {
+  verify: async (host, port, key) => ({
+    hostId: hostIdOf(host, port), fingerprint: fingerprintOf(key), keyType: keyTypeOfBlob(key) ?? '?', source: 'saved',
+  }),
+};

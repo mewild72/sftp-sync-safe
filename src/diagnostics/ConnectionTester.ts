@@ -3,6 +3,7 @@ import * as net from 'node:net';
 import { randomBytes } from 'node:crypto';
 import { RemoteError, type RemoteFs, type ResolvedConfig } from '../types';
 import { joinRemote } from '../core/paths';
+import { HostKeyError } from '../remote/HostKeyVerifier';
 
 export type StepStatus = 'ok' | 'warn' | 'fail' | 'skipped';
 
@@ -81,13 +82,15 @@ export class ConnectionTester {
     }
     if (!add(this.serverStep(cfg, first.isHop, banner, via))) return results;
 
-    // 4. Login (once)
+    // 4. Server identity (checked during the SSH handshake, before any password is sent) + 5. Login (once)
     let fs: RemoteFs;
     try {
       fs = await this.deps.connect(cfg);
+      if (fs.serverIdentity) add(step('Server identity', 'ok', fs.serverIdentity));
       add(step('Login', 'ok', `logged in as ${cfg.username ?? '(no username)'}${first.isHop ? ' through the jump host' : ''}`));
     } catch (err) {
-      add(step('Login', 'fail', message(err), await this.loginAdvice(cfg, err)));
+      if (err instanceof HostKeyError) add(step('Server identity', 'fail', identityProblem(err), identityAdvice(err)));
+      else add(step('Login', 'fail', message(err), await this.loginAdvice(cfg, err)));
       return results;
     }
 
@@ -256,6 +259,33 @@ export class ConnectionTester {
     const line = await this.deps.locate(cfg, key).catch(() => undefined);
     return line ? ` (sftp.json line ${line})` : ' in sftp.json';
   }
+}
+
+function identityProblem(err: HostKeyError): string {
+  if (err.problem === 'unknown') return `first connection: key ${err.fingerprint} (${err.keyType}) was not trusted`;
+  if (err.problem === 'revoked') return `key ${err.fingerprint} (${err.keyType}) is marked @revoked in known_hosts`;
+  return `the server's key changed (was ${err.previous ?? 'unknown'}, now ${err.fingerprint})`;
+}
+
+function identityAdvice(err: HostKeyError): string[] {
+  if (err.problem === 'unknown') {
+    return [
+      `This is the first connection to ${err.hostId}. Ask your host (or look in the control panel) for the server's SSH key fingerprint.`,
+      `If it matches ${err.fingerprint}, run the test again and choose "Trust and connect".`,
+    ];
+  }
+  if (err.problem === 'revoked') {
+    return [
+      'The key is marked @revoked in your OpenSSH known_hosts file, so it is never trusted.',
+      'Ask your host for the server\'s current key. The login was not tried, so no password was sent.',
+    ];
+  }
+  return [
+    `The key ${err.hostId} sent is not the one saved from earlier connections. That happens after a server reinstall or move, or when someone is intercepting the connection.`,
+    'The login was not tried, so no password was sent.',
+    `Ask your host whether the server was changed and what its new fingerprint is. If they confirm ${err.fingerprint}, run the test again and choose "Trust the new key".`,
+    'Until then, don\'t connect, especially from public Wi-Fi.',
+  ];
 }
 
 function step(title: string, status: StepStatus, detail: string, advice: string[] = []): StepResult {

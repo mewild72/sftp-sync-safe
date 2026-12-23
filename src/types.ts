@@ -129,6 +129,18 @@ export interface Prompter {
   choose(message: string, options: string[], modal?: boolean): Promise<string | undefined>;
 }
 
+/**
+ * Trusted SSH server identities, kept per machine (globalState in the editor).
+ * hostId = `${host lowercased}:${port}`; fingerprint = OpenSSH style "SHA256:<base64 without padding>".
+ */
+export interface HostKeyStore {
+  get(hostId: string): Promise<string | undefined>;
+  set(hostId: string, fingerprint: string): Promise<void>;
+  delete(hostId: string): Promise<void>;
+  /** Every hostId with a stored fingerprint. */
+  list(): Promise<string[]>;
+}
+
 export interface Logger {
   info(msg: string): void;
   warn(msg: string): void;
@@ -178,6 +190,8 @@ export interface RemoteFs {
   hashFiles?(paths: string[]): Promise<Map<string, string> | undefined>;
   /** Server clock now, in ms, measured by writing a temp file. Undefined when not possible. */
   serverNow?(probeDir: string): Promise<number | undefined>;
+  /** SFTP: the server's key, "SHA256:... (ssh-ed25519), saved earlier", as checked at connect. */
+  readonly serverIdentity?: string;
   close(): Promise<void>;
 }
 

@@ -1,13 +1,19 @@
+import * as os from 'node:os';
+import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { ResolvedConfig } from './types';
 import { SecretResolver } from './config/SecretResolver';
 import { PasswordMigration } from './config/PasswordMigration';
 import { ConnectionManager } from './remote/ConnectionManager';
 import { remoteFsFactory } from './remote/factory';
+import { HostKeyVerifier } from './remote/HostKeyVerifier';
+import { KnownHostsFiles } from './remote/KnownHosts';
 import { RecentWritesMap } from './core/RecentWritesMap';
 import { LiveGuard } from './core/LiveGuard';
 import { VscodeSecretStore } from './ui/VscodeSecretStore';
 import { VscodePrompter } from './ui/VscodePrompter';
+import { GlobalStateHostKeyStore } from './ui/GlobalStateHostKeyStore';
+import { HostKeyCommands } from './ui/HostKeyCommands';
 import { OutputLogger } from './ui/OutputLogger';
 import { DiagnosticsCommands } from './ui/DiagnosticsCommands';
 import { WorkspaceProfileMemory } from './ui/WorkspaceProfileMemory';
@@ -63,7 +69,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   subs.push(source);
 
   // Connections, state and the per-profile runtimes.
-  const connectOnce = remoteFsFactory(secrets, prompter, logger);
+  // Server identity: the user's OpenSSH known_hosts is read (never written); trusted keys go to globalState.
+  const hostKeyStore = new GlobalStateHostKeyStore(context.globalState);
+  const knownHosts = new KnownHostsFiles([path.join(os.homedir(), '.ssh', 'known_hosts')]);
+  const hostKeys = new HostKeyVerifier(hostKeyStore, knownHosts, prompter, logger);
+  const connectOnce = remoteFsFactory(secrets, prompter, logger, hostKeys);
   const connections = new ConnectionManager(connectOnce, logger);
   const stores = new LocalStores();
   const recent = new RecentWritesMap();
@@ -111,6 +121,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     history,
     logger,
     diagnostics: new DiagnosticsCommands(picker, logger, connectOnce),
+    hostKeys: new HostKeyCommands(hostKeyStore, hostKeys, () => source.configs),
   });
   subs.push(...commands.register());
 

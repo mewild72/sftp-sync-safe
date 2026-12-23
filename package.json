@@ -149,6 +149,11 @@
         "category": "SFTP"
       },
       {
+        "command": "sftpSafe.forgetHostKey",
+        "title": "Forget Server Identity",
+        "category": "SFTP"
+      },
+      {
         "command": "sftpSafe.migrateSecrets",
         "title": "Move Passwords to Secure Storage",
         "category": "SFTP"

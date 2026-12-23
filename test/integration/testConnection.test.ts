@@ -4,7 +4,7 @@ import type { ResolvedConfig } from '../../src/types';
 import { ConnectionTester, NodeNetProbe } from '../../src/diagnostics/ConnectionTester';
 import { remoteFsFactory } from '../../src/remote/factory';
 import { makeConfig } from '../helpers/config';
-import { MemoryLogger, ScriptedPrompter } from '../helpers/fakes';
+import { MemoryLogger, ScriptedPrompter, trustAnyHostKey } from '../helpers/fakes';
 import { startSftpTestServer, type SftpTestServer } from './helpers/sftpTestServer';
 
 /** Test Connection over real sockets: the ssh2 test server, a closed port, and a fake FTP greeting. */
@@ -16,7 +16,7 @@ describe('Test Connection, real network on 127.0.0.1', () => {
   const secrets = { password: async (c: ResolvedConfig) => c.password, passphrase: async () => undefined };
   const make = () => new ConnectionTester({
     probe: new NodeNetProbe(),
-    connect: remoteFsFactory(secrets, new ScriptedPrompter(), new MemoryLogger()),
+    connect: remoteFsFactory(secrets, new ScriptedPrompter(), new MemoryLogger(), trustAnyHostKey),
     locate: async () => undefined,
   });
   const cfgFor = (over: Partial<ResolvedConfig> = {}) =>
