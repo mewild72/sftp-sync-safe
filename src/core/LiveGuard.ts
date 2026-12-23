@@ -26,7 +26,8 @@ export class LiveGuard {
       verb === 'delete'
         ? [`Delete ${what} on the LIVE server "${name}" now?`, DELETE_FROM_LIVE]
         : [`"${name}" is a LIVE server. Upload ${what} to it now?`, UPLOAD_TO_LIVE];
-    const answer = await this.prompter.choose(question, [button, CANCEL], true);
+    // Cancel first, so it is the default button: Enter must never change a live server.
+    const answer = await this.prompter.choose(question, [CANCEL, button], true);
     return answer === button;
   }
 }

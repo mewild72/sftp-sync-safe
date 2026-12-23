@@ -40,7 +40,7 @@ describe('LiveGuard', () => {
     expect(await g.allow(cfg, 'bulk', '12 files')).toBe(true);
     expect(await g.allow(cfg, 'bulk', '12 files')).toBe(false);
     expect(await g.allow(cfg, 'bulk', '12 files')).toBe(false);
-    expect(calls[0].options).toEqual(['Upload to LIVE', 'Cancel']);
+    expect(calls[0].options).toEqual(['Cancel', 'Upload to LIVE']);
     expect(calls[0].modal).toBe(true);
     expect(calls[0].msg).toContain('production');
     expect(calls[0].msg).toContain('LIVE');
@@ -53,6 +53,6 @@ describe('LiveGuard delete wording', () => {
     const p = new ScriptedPrompter([], ['Delete from LIVE']);
     const ok = await new LiveGuard(p).allow(makeConfig({ name: 'My site', profile: 'live', live: true }), 'bulk', '3 files', 'delete');
     expect(ok).toBe(true);
-    expect(p.asked[0]).toBe('choose:Delete 3 files on the LIVE server "My site (live)" now?:Delete from LIVE|Cancel');
+    expect(p.asked[0]).toBe('choose:Delete 3 files on the LIVE server "My site (live)" now?:Cancel|Delete from LIVE');
   });
 });
