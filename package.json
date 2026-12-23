@@ -2,7 +2,7 @@
   "name": "sftp-sync-safe",
   "displayName": "SFTP Sync Safe",
   "description": "SFTP/FTP upload, download, sync and git deploy with previews, overwrite checks and a live-site guard.",
-  "version": "2.1.1",
+  "version": "2.1.3",
   "publisher": "local",
   "license": "MIT",
   "icon": "media/icon.png",
