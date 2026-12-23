@@ -73,6 +73,7 @@ All under **SFTP:** in the command palette (Ctrl+Shift+P) and on the Explorer ri
 - **Upload Changed Files**: files changed in git and not yet committed.
 - **Set Profile**: switch between test and live.
 - **Show History**: every upload, download, delete and deploy, kept 90 days in `.vscode/sftp-history.jsonl`.
+- **Test Connection**: checks one step at a time and stops at the first problem, with what to try: address found, port open, server answers (and is the right kind), login, remote folder exists, can write, can rename, file fingerprints, server clock. Results are in the SFTP Sync Safe output panel. Login is tried only once, so a wrong password can't get your IP blocked.
 - **Change Saved Password**: pick the server and which password, type the new one twice. Saved passwords are never shown.
 - **Forget Saved Password**: the next connection asks again.
 

@@ -9,6 +9,7 @@ import { LiveGuard } from './core/LiveGuard';
 import { VscodeSecretStore } from './ui/VscodeSecretStore';
 import { VscodePrompter } from './ui/VscodePrompter';
 import { OutputLogger } from './ui/OutputLogger';
+import { DiagnosticsCommands } from './ui/DiagnosticsCommands';
 import { WorkspaceProfileMemory } from './ui/WorkspaceProfileMemory';
 import { ConfigSource } from './ui/ConfigSource';
 import { ConfigPicker } from './ui/ConfigPicker';
@@ -62,7 +63,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   subs.push(source);
 
   // Connections, state and the per-profile runtimes.
-  const connections = new ConnectionManager(remoteFsFactory(secrets, prompter, logger), logger);
+  const connectOnce = remoteFsFactory(secrets, prompter, logger);
+  const connections = new ConnectionManager(connectOnce, logger);
   const stores = new LocalStores();
   const recent = new RecentWritesMap();
   const fetcher = new RemoteCopyFetcher((cfg) => connections.get(cfg));
@@ -108,6 +110,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     remote: new RemoteExplorerCommands(explorer, registry, project, transfers),
     history,
     logger,
+    diagnostics: new DiagnosticsCommands(picker, logger, connectOnce),
   });
   subs.push(...commands.register());
 
