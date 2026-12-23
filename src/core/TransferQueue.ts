@@ -1,0 +1,203 @@
+import {
+  RemoteError,
+  type ActionKind,
+  type JobSource,
+  type Logger,
+  type Plan,
+  type QueueProgress,
+  type TransferJob,
+} from '../types';
+
+export type RunResult = 'ok' | 'skipped' | 'failed';
+
+export interface QueueOptions {
+  force?: boolean;
+  commit?: string;
+}
+
+export interface JobRunner {
+  run(job: TransferJob, opts?: QueueOptions): Promise<RunResult>;
+}
+
+export interface QueueSummary {
+  ok: number;
+  skipped: number;
+  failed: string[];
+}
+
+/** One add() call: resolves when every job it asked for has finished (or was dropped). */
+class Batch {
+  readonly summary: QueueSummary = { ok: 0, skipped: 0, failed: [] };
+  private left: number;
+  private resolveFn!: (s: QueueSummary) => void;
+  readonly done = new Promise<QueueSummary>((r) => (this.resolveFn = r));
+
+  constructor(count: number) {
+    this.left = count;
+    if (count === 0) this.resolveFn(this.summary);
+  }
+
+  settle(rel: string, result: RunResult): void {
+    if (result === 'ok') this.summary.ok++;
+    else if (result === 'skipped') this.summary.skipped++;
+    else this.summary.failed.push(rel);
+    if (--this.left === 0) this.resolveFn(this.summary);
+  }
+}
+
+interface Entry {
+  job: TransferJob;
+  opts: QueueOptions;
+  batches: Batch[];
+  priority: number;
+}
+
+function keyOf(job: { kind: ActionKind; rel: string }): string {
+  return `${job.kind}\u0000${job.rel}`;
+}
+
+/**
+ * Phase of a job: folders made first, then transfers, then file deletes, then folder deletes
+ * (deepest folder first). A job never starts while one of an earlier phase is waiting or running.
+ */
+function priorityOf(job: TransferJob): number {
+  switch (job.kind) {
+    case 'mkdirRemote':
+    case 'mkdirLocal':
+      return 0;
+    case 'upload':
+    case 'download':
+      return 1;
+    case 'deleteRemote':
+    case 'deleteLocal': {
+      if (!job.rel.endsWith('/')) return 2;
+      const depth = job.rel.split('/').filter(Boolean).length;
+      return 4 - Math.min(depth, 999) / 1000;
+    }
+  }
+}
+
+/** Transfer queue for one profile: dedupes, orders and runs jobs with a concurrency limit. */
+export class TransferQueue {
+  private waiting: Entry[] = [];
+  private readonly running = new Map<string, Entry>();
+  private readonly listeners = new Set<(p: QueueProgress) => void>();
+  private progress: QueueProgress = { done: 0, total: 0, failed: 0 };
+
+  constructor(
+    private readonly runner: JobRunner,
+    private readonly concurrency: number,
+    private readonly logger: Logger,
+  ) {}
+
+  add(jobs: TransferJob[], opts: QueueOptions = {}): Promise<QueueSummary> {
+    if (this.waiting.length === 0 && this.running.size === 0) this.progress = { done: 0, total: 0, failed: 0 };
+    const unique = new Map<string, TransferJob>();
+    for (const j of jobs) unique.set(keyOf(j), j);
+    const batch = new Batch(unique.size);
+    for (const [key, job] of unique) {
+      const existing = this.waiting.find((e) => keyOf(e.job) === key);
+      if (existing) {
+        existing.batches.push(batch);
+        existing.opts = { force: existing.opts.force || opts.force, commit: opts.commit ?? existing.opts.commit };
+      } else {
+        this.waiting.push({ job, opts: { ...opts }, batches: [batch], priority: priorityOf(job) });
+        this.progress.total++;
+      }
+    }
+    this.emit();
+    this.pump();
+    return batch.done;
+  }
+
+  /** Runs the ticked actions of a plan. */
+  runPlan(plan: Plan, source: JobSource, opts?: QueueOptions): Promise<QueueSummary> {
+    const jobs = plan.actions.filter((a) => a.checked).map((a) => ({ kind: a.kind, rel: a.rel, source }));
+    return this.add(jobs, opts);
+  }
+
+  onProgress(listener: (p: QueueProgress) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  /** Drops waiting jobs (counted as skipped); running ones finish. */
+  cancel(): void {
+    const dropped = this.waiting;
+    this.waiting = [];
+    this.progress.total -= dropped.length;
+    for (const e of dropped) for (const b of e.batches) b.settle(e.job.rel, 'skipped');
+    if (dropped.length) this.logger.info(`Cancelled ${dropped.length} waiting transfer(s).`);
+    this.emit();
+  }
+
+  /** Running jobs first, then waiting ones in run order. */
+  get pending(): TransferJob[] {
+    const waiting = [...this.waiting].sort((a, b) => a.priority - b.priority);
+    return [...this.running.values(), ...waiting].map((e) => ({ ...e.job }));
+  }
+
+  private emit(): void {
+    const p = { ...this.progress };
+    for (const l of this.listeners) {
+      try {
+        l(p);
+      } catch (err) {
+        this.logger.error('Queue progress listener failed', err);
+      }
+    }
+  }
+
+  private lowestPriority(): number {
+    let min = Infinity;
+    for (const e of this.waiting) min = Math.min(min, e.priority);
+    for (const e of this.running.values()) min = Math.min(min, e.priority);
+    return min;
+  }
+
+  /** Next waiting entry allowed to start, or undefined. */
+  private next(): Entry | undefined {
+    const floor = this.lowestPriority();
+    let best: Entry | undefined;
+    for (const e of this.waiting) {
+      if (e.priority > floor) continue;
+      if (this.running.has(keyOf(e.job))) continue;
+      if (!best || e.priority < best.priority) best = e;
+    }
+    return best;
+  }
+
+  private pump(): void {
+    while (this.running.size < Math.max(1, this.concurrency)) {
+      const entry = this.next();
+      if (!entry) return;
+      this.waiting.splice(this.waiting.indexOf(entry), 1);
+      this.running.set(keyOf(entry.job), entry);
+      this.progress.current = entry.job.rel;
+      this.emit();
+      void this.execute(entry);
+    }
+  }
+
+  private async execute(entry: Entry): Promise<void> {
+    let result: RunResult;
+    try {
+      result = await this.runner.run(entry.job, entry.opts);
+    } catch (err) {
+      if (err instanceof RemoteError && err.code === 'CANCELLED') {
+        result = 'skipped';
+        this.cancel();
+      } else {
+        result = 'failed';
+        this.logger.error(`Transfer of ${entry.job.rel} failed`, err);
+      }
+    }
+    this.running.delete(keyOf(entry.job));
+    this.progress.done++;
+    if (result === 'failed') this.progress.failed++;
+    if (this.running.size === 0 && this.waiting.length === 0) this.progress.current = undefined;
+    for (const b of entry.batches) b.settle(entry.job.rel, result);
+    this.emit();
+    this.pump();
+  }
+}
