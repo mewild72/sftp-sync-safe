@@ -98,4 +98,4 @@ npm test
 npm run package      # makes sftp-sync-safe-<version>.vsix
 ```
 
-See `docs/DESIGN.md` for how the parts fit, and `docs/DECISIONS.md` for decisions.
+See `docs/DESIGN.md` for how the parts fit.

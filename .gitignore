@@ -7,3 +7,6 @@ coverage/
 .vscode/sftp-state.json
 .vscode/sftp-history.jsonl
 .env
+
+# Decision log: kept on this PC only
+docs/DECISIONS.md
