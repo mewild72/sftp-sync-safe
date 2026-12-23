@@ -16,7 +16,7 @@ import { RecentWritesMap } from '../../src/core/RecentWritesMap';
 import { sha256File } from '../../src/core/hash';
 import { toLocal } from '../../src/core/paths';
 import { makeConfig } from '../helpers/config';
-import { FixedConflicts, MemoryHistory, MemoryLogger, MemoryState, ScriptedPrompter } from '../helpers/fakes';
+import { FixedConflicts, MemoryHistory, MemoryLogger, MemoryState, ScriptedPrompter, trustAnyHostKey } from '../helpers/fakes';
 import { startSftpTestServer, type SftpTestServer } from './helpers/sftpTestServer';
 
 /**
@@ -43,7 +43,7 @@ describe('Download Project, end to end over SFTP', () => {
     await fs.mkdir(srv.root, { recursive: true });
     cfg = makeConfig({ host: srv.host, port: srv.port, username: srv.username, password: srv.password, remotePath: '/', localRoot });
     const secrets = { password: async (c: ResolvedConfig) => c.password, passphrase: async () => undefined };
-    manager = new ConnectionManager(remoteFsFactory(secrets, new ScriptedPrompter(), new MemoryLogger()), new MemoryLogger());
+    manager = new ConnectionManager(remoteFsFactory(secrets, new ScriptedPrompter(), new MemoryLogger(), trustAnyHostKey), new MemoryLogger());
     state.map.clear();
   });
   afterEach(async () => {

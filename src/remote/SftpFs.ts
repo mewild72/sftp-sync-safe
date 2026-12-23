@@ -7,6 +7,7 @@ import {
 } from '../types';
 import { buildSshConfig, endpointLabel, type SecretSource } from './connectOptions';
 import { connectError, errText, opError, type RemoteOp } from './errors';
+import { describeIdentity, type HostIdentity, type HostKeyCheck } from './HostKeyVerifier';
 import { ssh2 } from './ssh2lib';
 
 const posix = path.posix;
@@ -60,6 +61,8 @@ export class SftpFs implements RemoteFs {
   private closing = false;
   private hashUnsupported = false;
   private closeListeners: Array<() => void> = [];
+  /** The target server's key as checked at connect ("SHA256:... (ssh-ed25519), saved earlier"). */
+  readonly serverIdentity?: string;
 
   /** Use SftpFs.connect; the constructor is public for tests. */
   constructor(
@@ -67,7 +70,9 @@ export class SftpFs implements RemoteFs {
     private readonly clients: Client[],
     private readonly sftp: SFTPWrapper,
     private readonly logger: Logger,
+    identity?: HostIdentity,
   ) {
+    if (identity) this.serverIdentity = describeIdentity(identity);
     for (const c of clients) {
       c.on('close', () => this.markLost());
       c.on('error', () => this.markLost());
@@ -75,19 +80,24 @@ export class SftpFs implements RemoteFs {
     sftp.on('close', () => this.markLost());
   }
 
-  static async connect(cfg: ResolvedConfig, secrets: SecretSource, prompter: Prompter, logger: Logger): Promise<SftpFs> {
+  /** hostKeys checks the server key of the target and of every hop before logging in. */
+  static async connect(cfg: ResolvedConfig, secrets: SecretSource, prompter: Prompter, logger: Logger,
+    hostKeys: HostKeyCheck): Promise<SftpFs> {
     const configs = await buildSshConfig(cfg, secrets, prompter);
     const clients: Client[] = [];
+    let identity: HostIdentity | undefined;
     try {
       for (let i = 0; i < configs.length; i++) {
         let c = configs[i];
         if (i > 0) c = { ...c, sock: await forward(clients[i - 1], c, cfg.connectTimeout) };
-        clients.push(await connectClient(c, prompter, cfg.connectTimeout));
+        const r = await connectClient(c, prompter, cfg.connectTimeout, hostKeys);
+        clients.push(r.client);
+        identity = r.identity;
       }
       const last = clients[clients.length - 1];
       const sftp = await cb<SFTPWrapper>((d) => last.sftp(d));
       logger.info(`Connected to ${endpointLabel(configs[configs.length - 1])} (SFTP${configs.length > 1 ? `, via ${configs.length - 1} hop(s)` : ''})`);
-      return new SftpFs(cfg, clients, sftp, logger);
+      return new SftpFs(cfg, clients, sftp, logger, identity);
     } catch (err) {
       for (const c of clients.reverse()) c.end();
       throw err;
@@ -317,10 +327,40 @@ function forward(via: Client, to: ConnectConfig, timeoutMs: number): Promise<Cli
   });
 }
 
-/** Connects one ssh2 Client; maps failures to RemoteError. */
-function connectClient(c: ConnectConfig, prompter: Prompter, timeoutMs: number): Promise<Client> {
+/**
+ * Connects one ssh2 Client; maps failures to RemoteError. The server key is checked through hostKeys
+ * before any password or key is sent. While a trust question is open, ssh2's handshake timer is paused
+ * (the user may take longer than connectTimeout to read it) and restarted after the answer.
+ */
+function connectClient(c: ConnectConfig, prompter: Prompter, timeoutMs: number,
+  hostKeys: HostKeyCheck): Promise<{ client: Client; identity?: HostIdentity }> {
   const where = endpointLabel(c);
   const client = new ssh2.Client();
+  let identity: HostIdentity | undefined;
+  let hostKeyError: RemoteError | undefined;
+  let paused = false;
+  let ownTimer: NodeJS.Timeout | undefined;
+  const pauseTimer = (): void => {
+    paused = true;
+    // ssh2 keeps its handshake timer private; clearing it is the only way to wait for the user.
+    clearTimeout((client as unknown as { _readyTimeout?: NodeJS.Timeout })._readyTimeout);
+  };
+  const restartTimer = (): void => {
+    if (!paused || timeoutMs <= 0) return;
+    ownTimer = setTimeout(() => {
+      client.emit('error', Object.assign(new Error('Timed out while waiting for handshake'), { level: 'client-timeout' }));
+      client.end();
+    }, timeoutMs);
+  };
+  const verifyHost = (key: Buffer, verify: (ok: boolean) => void): void => {
+    hostKeys.verify(c.host ?? '', c.port ?? 22, key, { beforePrompt: pauseTimer }).then(
+      (id) => { identity = id; restartTimer(); verify(true); },
+      (err) => {
+        hostKeyError = err instanceof RemoteError ? err : new RemoteError('UNKNOWN', `Could not check the identity of ${where}: ${errText(err)}`);
+        verify(false);
+      },
+    );
+  };
   let cancelled = false;
   let usedPassword = false;
   client.on('keyboard-interactive', (name, _instructions, _lang, prompts, finish) => {
@@ -345,13 +385,15 @@ function connectClient(c: ConnectConfig, prompter: Prompter, timeoutMs: number):
   return new Promise((resolve, reject) => {
     let ready = false;
     let failed = false;
-    client.once('ready', () => { ready = true; resolve(client); });
+    client.once('ready', () => { ready = true; clearTimeout(ownTimer); resolve({ client, identity }); });
     // Kept for the client's whole life: a late socket error must never go unhandled.
     client.on('error', (err: Error & { level?: string }) => {
       if (ready || failed) return;
       failed = true;
+      clearTimeout(ownTimer);
       client.end();
-      if (cancelled) reject(new RemoteError('CANCELLED', `Login to ${where} cancelled`));
+      if (hostKeyError) reject(hostKeyError);
+      else if (cancelled) reject(new RemoteError('CANCELLED', `Login to ${where} cancelled`));
       else if (err.level === 'client-authentication') {
         reject(new RemoteError('AUTH_FAILED', `Login failed for ${where}: wrong user name, password or key`));
       } else if (err.level === 'protocol' || err.level === 'handshake' || /handshake|algorithm/i.test(err.message)) {
@@ -359,10 +401,12 @@ function connectClient(c: ConnectConfig, prompter: Prompter, timeoutMs: number):
       } else reject(connectError(err, where, timeoutMs));
     });
     client.once('close', () => {
-      if (!ready) reject(new RemoteError('CONNECT_FAILED', `Could not connect to ${where}: the server closed the connection`));
+      clearTimeout(ownTimer);
+      if (hostKeyError) reject(hostKeyError);
+      else if (!ready) reject(new RemoteError('CONNECT_FAILED', `Could not connect to ${where}: the server closed the connection`));
     });
     try {
-      client.connect(c);
+      client.connect({ ...c, hostVerifier: verifyHost });
     } catch (err) {
       reject(new RemoteError('UNKNOWN', `Could not connect to ${where}: ${errText(err)}`));
     }

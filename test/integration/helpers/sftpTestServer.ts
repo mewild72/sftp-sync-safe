@@ -20,6 +20,10 @@ export interface SftpTestServerOptions {
   sha256?: boolean;
   /** Refuse exec entirely (like an sftp-only account). */
   noExec?: boolean;
+  /** Listen on this port (default: a free one). Used to restart "the same server" with a new key. */
+  port?: number;
+  /** Host private key (OpenSSH text). Default: a new ed25519 key. */
+  hostKey?: string;
 }
 
 export interface SftpTestServer {
@@ -33,6 +37,10 @@ export interface SftpTestServer {
   /** Same public key, encrypted private part with `keyPassphrase`. */
   encryptedClientKey: string;
   keyPassphrase: string;
+  /** The server's host private key (pass to a restart to keep the same identity). */
+  hostKey: string;
+  /** The server's public host key blob (SSH wire format), as clients see it. */
+  hostKeyBlob: Buffer;
   /** Counters for tests. */
   stats: { connections: number; execs: number; tcpip: number; authFailures: number };
   /** Local path for a remote path. */
@@ -92,7 +100,8 @@ export async function startSftpTestServer(opts: SftpTestServerOptions = {}): Pro
   const password = opts.password ?? 'test-password';
   const keyPassphrase = 'test-passphrase';
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sftp-test-'));
-  const hostKey = ssh2.utils.generateKeyPairSync('ed25519');
+  const hostKey = opts.hostKey ?? ssh2.utils.generateKeyPairSync('ed25519').private;
+  const hostKeyBlob = (ssh2.utils.parseKey(hostKey) as ParsedKey).getPublicSSH();
   const client = ssh2.utils.generateKeyPairSync('ed25519');
   const encrypted = ssh2.utils.generateKeyPairSync('ed25519', { passphrase: keyPassphrase, cipher: 'aes256-ctr', rounds: 4 });
   const allowedKeys = [client.public, encrypted.public].map((k) => ssh2.utils.parseKey(k) as ParsedKey);
@@ -258,7 +267,7 @@ export async function startSftpTestServer(opts: SftpTestServerOptions = {}): Pro
     finish(code);
   };
 
-  const server = new ssh2.Server({ hostKeys: [hostKey.private] }, (conn) => {
+  const server = new ssh2.Server({ hostKeys: [hostKey] }, (conn) => {
     stats.connections++;
     conns.add(conn);
     // ssh2 keeps the raw socket private; take it so tests can cut the line hard.
@@ -290,7 +299,7 @@ export async function startSftpTestServer(opts: SftpTestServerOptions = {}): Pro
     });
   });
 
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await new Promise<void>((resolve) => server.listen(opts.port ?? 0, '127.0.0.1', resolve));
   const port = (server.address() as net.AddressInfo).port;
 
   return {
@@ -302,6 +311,8 @@ export async function startSftpTestServer(opts: SftpTestServerOptions = {}): Pro
     clientKey: client.private,
     encryptedClientKey: encrypted.private,
     keyPassphrase,
+    hostKey,
+    hostKeyBlob,
     stats,
     local,
     dropAll() {

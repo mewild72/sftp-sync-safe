@@ -11,6 +11,7 @@ Upload, download, sync and git-deploy a website over SFTP, FTP or FTPS from VS C
 - **Live-server guard.** A profile marked `"live": true` shows red in the status bar and asks before bulk uploads.
 - **Atomic transfers.** Files are uploaded to a temp name and renamed into place, so visitors never load a half-written file.
 - **Git deploy.** Deploy exactly what changed between the live commit and yours; roll back; check for files edited by hand on the server.
+- **Server identity checked before you log in (SFTP).** The first time you connect to a server (and each jump host), it shows the server's key fingerprint (`SHA256:...`) and asks before trusting it; the answer is remembered on this PC. Servers already in your OpenSSH `~/.ssh/known_hosts` are trusted silently (that file is only read, never changed). If a server's key ever changes, the connection stops with a warning before any password is sent: that happens after a server reinstall, or when someone is intercepting the connection. Ask your host before choosing "Trust the new key". **Forget Server Identity** removes a saved key. FTPS checks the server's certificate as usual.
 - **One shared connection** with retries that back off, so the server's firewall doesn't ban you.
 
 Existing `.vscode/sftp.json` files from the liximomo / Natizyskunk / fibanez7 "SFTP" extensions work unchanged. Disable the old extension, or both will upload on save.
@@ -76,9 +77,10 @@ All under **SFTP:** in the command palette (Ctrl+Shift+P) and on the Explorer ri
 - **Upload Changed Files**: files changed in git and not yet committed.
 - **Set Profile**: switch between test and live.
 - **Show History**: every upload, download, delete and deploy, kept 90 days in `.vscode/sftp-history.jsonl`.
-- **Test Connection**: checks one step at a time and stops at the first problem, with what to try: address found, port open, server answers (and is the right kind), login, remote folder exists, can write, can rename, file fingerprints, server clock. Results are in the SFTP Sync Safe output panel. Login is tried only once, so a wrong password can't get your IP blocked.
+- **Test Connection**: checks one step at a time and stops at the first problem, with what to try: address found, port open, server answers (and is the right kind), server identity, login, remote folder exists, can write, can rename, file fingerprints, server clock. Results are in the SFTP Sync Safe output panel. Login is tried only once, so a wrong password can't get your IP blocked.
 - **Change Saved Password**: pick the server and which password, type the new one twice. Saved passwords are never shown.
 - **Forget Saved Password**: the next connection asks again.
+- **Forget Server Identity**: pick a saved server key to remove; the next connection shows the key and asks again.
 
 The **SFTP** side bar has a Remote Explorer (server files open as normal editable tabs) and the History view.
 

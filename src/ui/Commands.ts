@@ -9,6 +9,7 @@ import type { ConfigPicker } from './ConfigPicker';
 import type { OutputLogger } from './OutputLogger';
 import type { HistoryView } from './HistoryView';
 import type { DiagnosticsCommands } from './DiagnosticsCommands';
+import type { HostKeyCommands } from './HostKeyCommands';
 import { errorText } from './scanScope';
 
 export interface CommandHandlers {
@@ -22,6 +23,7 @@ export interface CommandHandlers {
   history: HistoryView;
   logger: OutputLogger;
   diagnostics: DiagnosticsCommands;
+  hostKeys: HostKeyCommands;
 }
 
 type Handler = (...args: any[]) => unknown;
@@ -59,6 +61,7 @@ export class Commands {
       forgetPassword: () => h.profiles.forgetPassword(),
       changePassword: () => h.profiles.changePassword(),
       testConnection: (uri?: vscode.Uri) => h.diagnostics.testConnection(uri),
+      forgetHostKey: () => h.hostKeys.forgetHostKey(),
       migrateSecrets: () => h.profiles.migrateSecrets(),
       showQueue: () => h.queue.showQueue(),
       cancelQueue: () => h.queue.cancelQueue(),
