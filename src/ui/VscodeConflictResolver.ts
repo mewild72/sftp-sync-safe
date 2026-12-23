@@ -1,0 +1,54 @@
+import * as vscode from 'vscode';
+import * as path from 'node:path';
+import type { ConflictResolver, ResolvedConfig } from '../types';
+import { ConfigLoader } from '../config/ConfigLoader';
+import { toLocal } from '../core/paths';
+import type { RemoteCopyFetcher } from './RemoteCopyFetcher';
+import { errorText } from './scanScope';
+
+const OVERWRITE = 'Overwrite';
+const SHOW_DIFF = 'Show diff';
+const CANCEL = 'Cancel';
+
+/** Asks before an upload overwrites a server file that changed since the last download. */
+export class VscodeConflictResolver implements ConflictResolver {
+  /** profileKey + rel the user already ticked in a preview that listed them as conflicts. */
+  private readonly approved = new Map<string, number>();
+
+  constructor(private readonly fetcher: RemoteCopyFetcher) {}
+
+  private keyOf(cfg: ResolvedConfig, rel: string): string {
+    return `${ConfigLoader.profileKey(cfg)}\n${rel}`;
+  }
+
+  /** Don't ask again for these rels until release() is called. */
+  approve(cfg: ResolvedConfig, rels: string[]): () => void {
+    const keys = rels.map((r) => this.keyOf(cfg, r));
+    for (const k of keys) this.approved.set(k, (this.approved.get(k) ?? 0) + 1);
+    return () => {
+      for (const k of keys) {
+        const n = (this.approved.get(k) ?? 1) - 1;
+        if (n <= 0) this.approved.delete(k);
+        else this.approved.set(k, n);
+      }
+    };
+  }
+
+  async resolveOverwrite(cfg: ResolvedConfig, rel: string): Promise<'overwrite' | 'skip'> {
+    if (this.approved.has(this.keyOf(cfg, rel))) return 'overwrite';
+    const message = `${rel} changed on the server since you last downloaded it.`;
+    const first = await vscode.window.showWarningMessage(message, { modal: true, detail: 'Uploading now replaces the server version.' }, OVERWRITE, SHOW_DIFF);
+    if (first === OVERWRITE) return 'overwrite';
+    if (first !== SHOW_DIFF) return 'skip';
+    try {
+      const tmp = await this.fetcher.fetch(cfg, rel);
+      const name = path.posix.basename(rel);
+      await vscode.commands.executeCommand('vscode.diff', vscode.Uri.file(tmp), vscode.Uri.file(toLocal(cfg, rel)), `${name}: server ↔ local`);
+    } catch (err) {
+      void vscode.window.showErrorMessage(`Couldn't get the server copy of ${rel}: ${errorText(err)}`);
+    }
+    // Not modal, so the diff can be scrolled while deciding.
+    const second = await vscode.window.showWarningMessage(`${message} Upload your copy over it?`, OVERWRITE, CANCEL);
+    return second === OVERWRITE ? 'overwrite' : 'skip';
+  }
+}

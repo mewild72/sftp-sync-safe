@@ -27,7 +27,371 @@
     "test:integration": "vitest run test/integration",
     "package": "npm run typecheck && npm test && npm run build -- --production && vsce package --no-dependencies --allow-missing-repository"
   },
-  "contributes": {},
+  "contributes": {
+    "commands": [
+      {
+        "command": "sftpSafe.config",
+        "title": "Config (create or open sftp.json)",
+        "category": "SFTP"
+      },
+      {
+        "command": "sftpSafe.setProfile",
+        "title": "Set Profile",
+        "category": "SFTP"
+      },
+      {
+        "command": "sftpSafe.upload",
+        "title": "Upload",
+        "category": "SFTP",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "sftpSafe.download",
+        "title": "Download",
+        "category": "SFTP",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "sftpSafe.uploadActiveFile",
+        "title": "Upload Active File",
+        "category": "SFTP",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "sftpSafe.downloadActiveFile",
+        "title": "Download Active File",
+        "category": "SFTP",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "sftpSafe.uploadProject",
+        "title": "Upload Project",
+        "category": "SFTP"
+      },
+      {
+        "command": "sftpSafe.downloadProject",
+        "title": "Download Project",
+        "category": "SFTP"
+      },
+      {
+        "command": "sftpSafe.compareProject",
+        "title": "Compare Project",
+        "category": "SFTP"
+      },
+      {
+        "command": "sftpSafe.syncLocalToRemote",
+        "title": "Sync Local -> Remote",
+        "category": "SFTP"
+      },
+      {
+        "command": "sftpSafe.syncRemoteToLocal",
+        "title": "Sync Remote -> Local",
+        "category": "SFTP"
+      },
+      {
+        "command": "sftpSafe.syncBoth",
+        "title": "Sync Both Directions",
+        "category": "SFTP"
+      },
+      {
+        "command": "sftpSafe.uploadChangedFiles",
+        "title": "Upload Changed Files (git)",
+        "category": "SFTP"
+      },
+      {
+        "command": "sftpSafe.diffWithRemote",
+        "title": "Diff with Remote",
+        "category": "SFTP",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "sftpSafe.deployCommit",
+        "title": "Deploy Commit (git)",
+        "category": "SFTP"
+      },
+      {
+        "command": "sftpSafe.rollback",
+        "title": "Roll Back Last Deploy (git)",
+        "category": "SFTP"
+      },
+      {
+        "command": "sftpSafe.whatsLive",
+        "title": "What's Live (git)",
+        "category": "SFTP"
+      },
+      {
+        "command": "sftpSafe.checkDrift",
+        "title": "Check Server Drift (git)",
+        "category": "SFTP"
+      },
+      {
+        "command": "sftpSafe.forgetPassword",
+        "title": "Forget Saved Password",
+        "category": "SFTP"
+      },
+      {
+        "command": "sftpSafe.migrateSecrets",
+        "title": "Move Passwords to Secure Storage",
+        "category": "SFTP"
+      },
+      {
+        "command": "sftpSafe.showQueue",
+        "title": "Show Transfer Queue",
+        "category": "SFTP"
+      },
+      {
+        "command": "sftpSafe.cancelQueue",
+        "title": "Cancel Waiting Transfers",
+        "category": "SFTP",
+        "icon": "$(stop)"
+      },
+      {
+        "command": "sftpSafe.showHistory",
+        "title": "Show History",
+        "category": "SFTP",
+        "icon": "$(history)"
+      },
+      {
+        "command": "sftpSafe.showOutput",
+        "title": "Show Output",
+        "category": "SFTP"
+      },
+      {
+        "command": "sftpSafe.history.refresh",
+        "title": "Refresh History",
+        "category": "SFTP",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "sftpSafe.remoteExplorer.refresh",
+        "title": "Refresh",
+        "category": "SFTP",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "sftpSafe.remoteExplorer.openRemote",
+        "title": "Open Server File",
+        "category": "SFTP",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "sftpSafe.remoteExplorer.editInLocal",
+        "title": "Download and Edit Local Copy",
+        "category": "SFTP",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "sftpSafe.remoteExplorer.download",
+        "title": "Download",
+        "category": "SFTP",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "sftpSafe.remoteExplorer.delete",
+        "title": "Delete on Server",
+        "category": "SFTP",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "sftpSafe.remoteExplorer.newFile",
+        "title": "New File on Server",
+        "category": "SFTP",
+        "icon": "$(new-file)"
+      },
+      {
+        "command": "sftpSafe.remoteExplorer.newFolder",
+        "title": "New Folder on Server",
+        "category": "SFTP",
+        "icon": "$(new-folder)"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "sftpSafe.remoteExplorer.refresh",
+          "when": "false"
+        },
+        {
+          "command": "sftpSafe.remoteExplorer.openRemote",
+          "when": "false"
+        },
+        {
+          "command": "sftpSafe.remoteExplorer.editInLocal",
+          "when": "false"
+        },
+        {
+          "command": "sftpSafe.remoteExplorer.download",
+          "when": "false"
+        },
+        {
+          "command": "sftpSafe.remoteExplorer.delete",
+          "when": "false"
+        },
+        {
+          "command": "sftpSafe.remoteExplorer.newFile",
+          "when": "false"
+        },
+        {
+          "command": "sftpSafe.remoteExplorer.newFolder",
+          "when": "false"
+        },
+        {
+          "command": "sftpSafe.history.refresh",
+          "when": "false"
+        },
+        {
+          "command": "sftpSafe.upload",
+          "when": "sftpSafe.hasConfig"
+        },
+        {
+          "command": "sftpSafe.download",
+          "when": "sftpSafe.hasConfig"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "sftpSafe.upload",
+          "when": "sftpSafe.hasConfig",
+          "group": "sftpSafe@1"
+        },
+        {
+          "command": "sftpSafe.download",
+          "when": "sftpSafe.hasConfig",
+          "group": "sftpSafe@2"
+        },
+        {
+          "command": "sftpSafe.diffWithRemote",
+          "when": "sftpSafe.hasConfig && !explorerResourceIsFolder",
+          "group": "sftpSafe@3"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "sftpSafe.upload",
+          "when": "sftpSafe.hasConfig && resourceScheme == file",
+          "group": "sftpSafe@1"
+        },
+        {
+          "command": "sftpSafe.download",
+          "when": "sftpSafe.hasConfig && resourceScheme == file",
+          "group": "sftpSafe@2"
+        },
+        {
+          "command": "sftpSafe.diffWithRemote",
+          "when": "sftpSafe.hasConfig && resourceScheme == file",
+          "group": "sftpSafe@3"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "sftpSafe.uploadActiveFile",
+          "when": "sftpSafe.hasConfig && resourceScheme == file",
+          "group": "sftpSafe@1"
+        },
+        {
+          "command": "sftpSafe.downloadActiveFile",
+          "when": "sftpSafe.hasConfig && resourceScheme == file",
+          "group": "sftpSafe@2"
+        },
+        {
+          "command": "sftpSafe.diffWithRemote",
+          "when": "sftpSafe.hasConfig && resourceScheme == file",
+          "group": "sftpSafe@3"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "sftpSafe.remoteExplorer.refresh",
+          "when": "view == sftpSafe.remoteExplorer",
+          "group": "navigation"
+        },
+        {
+          "command": "sftpSafe.history.refresh",
+          "when": "view == sftpSafe.history",
+          "group": "navigation"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "sftpSafe.remoteExplorer.editInLocal",
+          "when": "view == sftpSafe.remoteExplorer && viewItem == sftpSafe.file",
+          "group": "1_open@1"
+        },
+        {
+          "command": "sftpSafe.remoteExplorer.openRemote",
+          "when": "view == sftpSafe.remoteExplorer && viewItem == sftpSafe.file",
+          "group": "1_open@2"
+        },
+        {
+          "command": "sftpSafe.remoteExplorer.download",
+          "when": "view == sftpSafe.remoteExplorer && viewItem =~ /^sftpSafe\\.(file|dir)$/",
+          "group": "2_transfer@1"
+        },
+        {
+          "command": "sftpSafe.remoteExplorer.newFile",
+          "when": "view == sftpSafe.remoteExplorer && viewItem =~ /^sftpSafe\\.(dir|root)$/",
+          "group": "3_new@1"
+        },
+        {
+          "command": "sftpSafe.remoteExplorer.newFolder",
+          "when": "view == sftpSafe.remoteExplorer && viewItem =~ /^sftpSafe\\.(dir|root)$/",
+          "group": "3_new@2"
+        },
+        {
+          "command": "sftpSafe.remoteExplorer.refresh",
+          "when": "view == sftpSafe.remoteExplorer && viewItem =~ /^sftpSafe\\.(dir|root)$/",
+          "group": "inline"
+        },
+        {
+          "command": "sftpSafe.remoteExplorer.delete",
+          "when": "view == sftpSafe.remoteExplorer && viewItem =~ /^sftpSafe\\.(file|dir)$/",
+          "group": "9_delete@1"
+        }
+      ]
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "sftpSafe",
+          "title": "SFTP",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "sftpSafe": [
+        {
+          "id": "sftpSafe.remoteExplorer",
+          "name": "Remote"
+        },
+        {
+          "id": "sftpSafe.history",
+          "name": "History"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "sftpSafe.remoteExplorer",
+        "contents": "No server set up for this workspace.\n[Create sftp.json](command:sftpSafe.config)",
+        "when": "!sftpSafe.hasConfig"
+      }
+    ],
+    "jsonValidation": [
+      {
+        "fileMatch": ".vscode/sftp.json",
+        "url": "./schema/sftp.schema.json"
+      }
+    ],
+    "languages": [
+      {
+        "id": "jsonc",
+        "filenames": [
+          "sftp.json"
+        ]
+      }
+    ]
+  },
   "dependencies": {
     "basic-ftp": "^6.2.6",
     "ignore": "^7.0.18",

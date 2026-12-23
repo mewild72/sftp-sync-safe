@@ -1,0 +1,869 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "sftp-sync-safe/sftp.schema.json",
+  "title": "SFTP Sync Safe: .vscode/sftp.json",
+  "description": "One server config, or an array of them (each with its own \"context\").",
+  "definitions": {
+    "config": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name shown in the status bar and Remote view."
+        },
+        "protocol": {
+          "type": "string",
+          "enum": [
+            "sftp",
+            "ftp"
+          ],
+          "default": "sftp",
+          "description": "sftp (SSH) or ftp (use \"secure\" for FTPS)."
+        },
+        "host": {
+          "type": "string",
+          "description": "Server name or address."
+        },
+        "port": {
+          "type": "integer",
+          "description": "Port. Default 22 for sftp, 21 for ftp."
+        },
+        "username": {
+          "type": "string",
+          "description": "Login name."
+        },
+        "password": {
+          "type": "string",
+          "description": "Better: \"secret:<name>\" (stored in VS Code secure storage). Leave out to be asked."
+        },
+        "privateKeyPath": {
+          "type": "string",
+          "description": "Path to a private key file (~ allowed)."
+        },
+        "passphrase": {
+          "type": [
+            "string",
+            "boolean"
+          ],
+          "description": "Key passphrase, \"secret:<name>\", or true to ask each time."
+        },
+        "agent": {
+          "type": "string",
+          "description": "SSH agent: \"pageant\" on Windows, a socket path, or \"$SSH_AUTH_SOCK\"."
+        },
+        "interactiveAuth": {
+          "type": "boolean",
+          "default": false,
+          "description": "Answer keyboard-interactive prompts (e.g. one-time codes)."
+        },
+        "hop": {
+          "description": "Jump host(s) to go through, in order.",
+          "oneOf": [
+            {
+              "type": "object",
+              "description": "A jump host to connect through first.",
+              "properties": {
+                "host": {
+                  "type": "string",
+                  "description": "Jump host name or address."
+                },
+                "port": {
+                  "type": "integer",
+                  "description": "SSH port of the jump host.",
+                  "default": 22
+                },
+                "username": {
+                  "type": "string"
+                },
+                "password": {
+                  "type": "string",
+                  "description": "Password, or \"secret:<name>\" to read it from VS Code secure storage."
+                },
+                "privateKeyPath": {
+                  "type": "string",
+                  "description": "Path to a private key file (~ allowed)."
+                },
+                "passphrase": {
+                  "type": [
+                    "string",
+                    "boolean"
+                  ],
+                  "description": "Key passphrase, \"secret:<name>\", or true to ask."
+                },
+                "agent": {
+                  "type": "string",
+                  "description": "SSH agent: \"pageant\" on Windows or a socket path."
+                }
+              },
+              "required": [
+                "host"
+              ]
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "description": "A jump host to connect through first.",
+                "properties": {
+                  "host": {
+                    "type": "string",
+                    "description": "Jump host name or address."
+                  },
+                  "port": {
+                    "type": "integer",
+                    "description": "SSH port of the jump host.",
+                    "default": 22
+                  },
+                  "username": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string",
+                    "description": "Password, or \"secret:<name>\" to read it from VS Code secure storage."
+                  },
+                  "privateKeyPath": {
+                    "type": "string",
+                    "description": "Path to a private key file (~ allowed)."
+                  },
+                  "passphrase": {
+                    "type": [
+                      "string",
+                      "boolean"
+                    ],
+                    "description": "Key passphrase, \"secret:<name>\", or true to ask."
+                  },
+                  "agent": {
+                    "type": "string",
+                    "description": "SSH agent: \"pageant\" on Windows or a socket path."
+                  }
+                },
+                "required": [
+                  "host"
+                ]
+              }
+            }
+          ]
+        },
+        "algorithms": {
+          "type": "object",
+          "description": "ssh2 algorithm lists (kex, cipher, serverHostKey, hmac).",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "secure": {
+          "description": "FTP only: false = plain FTP, true or \"control\" = explicit FTPS, \"implicit\" = implicit FTPS.",
+          "default": false,
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "control",
+                "implicit"
+              ]
+            }
+          ]
+        },
+        "secureOptions": {
+          "type": "object",
+          "description": "FTPS TLS options (Node tls.connect options)."
+        },
+        "connectTimeout": {
+          "type": "integer",
+          "default": 10000,
+          "description": "Connect timeout in milliseconds."
+        },
+        "remotePath": {
+          "type": "string",
+          "default": "/",
+          "description": "Server folder that matches the local folder."
+        },
+        "context": {
+          "type": "string",
+          "description": "Local subfolder (of the workspace folder) this config maps. Root level only."
+        },
+        "uploadOnSave": {
+          "type": "boolean",
+          "default": false,
+          "description": "Upload a file when you save it."
+        },
+        "downloadOnOpen": {
+          "default": false,
+          "description": "Download the server copy when you open a file: true, false or \"confirm\".",
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "confirm"
+              ]
+            }
+          ]
+        },
+        "ignore": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            ".vscode",
+            ".git",
+            ".DS_Store"
+          ],
+          "description": "Paths never transferred (gitignore style)."
+        },
+        "ignoreFile": {
+          "type": "string",
+          "description": "A file with more ignore lines (gitignore style), relative to the local folder."
+        },
+        "uploadIgnore": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Extra paths never uploaded."
+        },
+        "downloadIgnore": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Extra paths never downloaded."
+        },
+        "watcher": {
+          "type": "object",
+          "description": "Watch local files changed outside the editor (build output). Root level only.",
+          "properties": {
+            "files": {
+              "type": [
+                "string",
+                "boolean"
+              ],
+              "description": "Glob of files to watch, e.g. \"dist/**/*.{js,css}\", or false."
+            },
+            "autoUpload": {
+              "type": "boolean",
+              "default": true,
+              "description": "Upload created/changed files."
+            },
+            "autoDelete": {
+              "type": "boolean",
+              "default": false,
+              "description": "Delete on the server when deleted locally."
+            }
+          }
+        },
+        "syncOption": {
+          "type": "object",
+          "description": "How the Sync commands behave.",
+          "properties": {
+            "delete": {
+              "type": "boolean",
+              "default": false,
+              "description": "Tick deletes of files missing on the source side (always previewed)."
+            },
+            "skipCreate": {
+              "type": "boolean",
+              "default": false,
+              "description": "Skip files that don't exist on the target yet."
+            },
+            "ignoreExisting": {
+              "type": "boolean",
+              "default": false,
+              "description": "Skip files that exist on both sides."
+            },
+            "update": {
+              "type": "boolean",
+              "default": false,
+              "description": "Only copy when the source is newer."
+            }
+          }
+        },
+        "concurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Transfers at once. Default 4 for sftp, 2 for ftp."
+        },
+        "idleTimeout": {
+          "type": "integer",
+          "default": 600,
+          "description": "Close the connection after this many idle seconds."
+        },
+        "live": {
+          "type": "boolean",
+          "default": false,
+          "description": "This is a LIVE server: red status bar and the liveGuard checks."
+        },
+        "liveGuard": {
+          "type": "object",
+          "description": "Live servers only: allow, ask or off for each kind of upload.",
+          "properties": {
+            "uploadOnSave": {
+              "type": "string",
+              "enum": [
+                "allow",
+                "ask",
+                "off"
+              ],
+              "default": "allow"
+            },
+            "watcher": {
+              "type": "string",
+              "enum": [
+                "allow",
+                "ask",
+                "off"
+              ],
+              "default": "allow"
+            },
+            "bulk": {
+              "type": "string",
+              "enum": [
+                "allow",
+                "ask",
+                "off"
+              ],
+              "default": "ask",
+              "description": "Project uploads, syncs and deploys."
+            }
+          }
+        },
+        "checkBeforeOverwrite": {
+          "type": "boolean",
+          "default": true,
+          "description": "Ask before an upload replaces a file changed on the server since you last got it."
+        },
+        "atomicUpload": {
+          "type": "boolean",
+          "default": true,
+          "description": "Upload to a temp name, then rename, so visitors never see half a file."
+        },
+        "previewThreshold": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 20,
+          "description": "Show the preview when more than this many files would transfer."
+        },
+        "remoteHash": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "off"
+          ],
+          "default": "auto",
+          "description": "\"auto\" asks the server for sha256 over SSH when possible; \"off\" compares size and time only."
+        },
+        "deploy": {
+          "type": "object",
+          "description": "Git deploys.",
+          "properties": {
+            "allowedBranches": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": [
+                "master"
+              ],
+              "description": "Live profiles: only deploy commits on these branches."
+            },
+            "allowDelete": {
+              "type": "boolean",
+              "default": false,
+              "description": "Tick server deletes for files deleted in git."
+            },
+            "markerPath": {
+              "type": "string",
+              "description": "Server path of .sftp-deploy.json. Default: one folder above remotePath."
+            }
+          }
+        },
+        "profiles": {
+          "type": "object",
+          "description": "Named sets of settings that override the ones above.",
+          "additionalProperties": {
+            "$ref": "#/definitions/profile"
+          }
+        },
+        "defaultProfile": {
+          "type": "string",
+          "description": "Profile used until you pick one with \"SFTP: Set Profile\"."
+        },
+        "remoteTimeOffsetInHours": {
+          "type": "number",
+          "deprecationMessage": "Not needed: the server clock offset is measured."
+        },
+        "useTempFile": {
+          "type": "boolean",
+          "deprecationMessage": "Replaced by atomicUpload."
+        },
+        "openSsh": {
+          "type": "boolean",
+          "deprecationMessage": "Replaced by atomicUpload."
+        },
+        "limitOpenFilesOnRemote": {
+          "type": [
+            "boolean",
+            "number"
+          ],
+          "deprecationMessage": "Not used: concurrency limits open files."
+        },
+        "sshConfigPath": {
+          "type": "string",
+          "deprecationMessage": "Not used by this version."
+        },
+        "sshCustomParams": {
+          "type": "string",
+          "deprecationMessage": "Not used by this version."
+        },
+        "remoteExplorer": {
+          "type": "object",
+          "deprecationMessage": "Not used by this version."
+        },
+        "filePerm": {
+          "type": [
+            "number",
+            "string",
+            "boolean"
+          ],
+          "deprecationMessage": "Not used by this version."
+        },
+        "dirPerm": {
+          "type": [
+            "number",
+            "string",
+            "boolean"
+          ],
+          "deprecationMessage": "Not used by this version."
+        }
+      }
+    },
+    "profile": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name shown in the status bar and Remote view."
+        },
+        "protocol": {
+          "type": "string",
+          "enum": [
+            "sftp",
+            "ftp"
+          ],
+          "default": "sftp",
+          "description": "sftp (SSH) or ftp (use \"secure\" for FTPS)."
+        },
+        "host": {
+          "type": "string",
+          "description": "Server name or address."
+        },
+        "port": {
+          "type": "integer",
+          "description": "Port. Default 22 for sftp, 21 for ftp."
+        },
+        "username": {
+          "type": "string",
+          "description": "Login name."
+        },
+        "password": {
+          "type": "string",
+          "description": "Better: \"secret:<name>\" (stored in VS Code secure storage). Leave out to be asked."
+        },
+        "privateKeyPath": {
+          "type": "string",
+          "description": "Path to a private key file (~ allowed)."
+        },
+        "passphrase": {
+          "type": [
+            "string",
+            "boolean"
+          ],
+          "description": "Key passphrase, \"secret:<name>\", or true to ask each time."
+        },
+        "agent": {
+          "type": "string",
+          "description": "SSH agent: \"pageant\" on Windows, a socket path, or \"$SSH_AUTH_SOCK\"."
+        },
+        "interactiveAuth": {
+          "type": "boolean",
+          "default": false,
+          "description": "Answer keyboard-interactive prompts (e.g. one-time codes)."
+        },
+        "hop": {
+          "description": "Jump host(s) to go through, in order.",
+          "oneOf": [
+            {
+              "type": "object",
+              "description": "A jump host to connect through first.",
+              "properties": {
+                "host": {
+                  "type": "string",
+                  "description": "Jump host name or address."
+                },
+                "port": {
+                  "type": "integer",
+                  "description": "SSH port of the jump host.",
+                  "default": 22
+                },
+                "username": {
+                  "type": "string"
+                },
+                "password": {
+                  "type": "string",
+                  "description": "Password, or \"secret:<name>\" to read it from VS Code secure storage."
+                },
+                "privateKeyPath": {
+                  "type": "string",
+                  "description": "Path to a private key file (~ allowed)."
+                },
+                "passphrase": {
+                  "type": [
+                    "string",
+                    "boolean"
+                  ],
+                  "description": "Key passphrase, \"secret:<name>\", or true to ask."
+                },
+                "agent": {
+                  "type": "string",
+                  "description": "SSH agent: \"pageant\" on Windows or a socket path."
+                }
+              },
+              "required": [
+                "host"
+              ]
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "description": "A jump host to connect through first.",
+                "properties": {
+                  "host": {
+                    "type": "string",
+                    "description": "Jump host name or address."
+                  },
+                  "port": {
+                    "type": "integer",
+                    "description": "SSH port of the jump host.",
+                    "default": 22
+                  },
+                  "username": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string",
+                    "description": "Password, or \"secret:<name>\" to read it from VS Code secure storage."
+                  },
+                  "privateKeyPath": {
+                    "type": "string",
+                    "description": "Path to a private key file (~ allowed)."
+                  },
+                  "passphrase": {
+                    "type": [
+                      "string",
+                      "boolean"
+                    ],
+                    "description": "Key passphrase, \"secret:<name>\", or true to ask."
+                  },
+                  "agent": {
+                    "type": "string",
+                    "description": "SSH agent: \"pageant\" on Windows or a socket path."
+                  }
+                },
+                "required": [
+                  "host"
+                ]
+              }
+            }
+          ]
+        },
+        "algorithms": {
+          "type": "object",
+          "description": "ssh2 algorithm lists (kex, cipher, serverHostKey, hmac).",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "secure": {
+          "description": "FTP only: false = plain FTP, true or \"control\" = explicit FTPS, \"implicit\" = implicit FTPS.",
+          "default": false,
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "control",
+                "implicit"
+              ]
+            }
+          ]
+        },
+        "secureOptions": {
+          "type": "object",
+          "description": "FTPS TLS options (Node tls.connect options)."
+        },
+        "connectTimeout": {
+          "type": "integer",
+          "default": 10000,
+          "description": "Connect timeout in milliseconds."
+        },
+        "remotePath": {
+          "type": "string",
+          "default": "/",
+          "description": "Server folder that matches the local folder."
+        },
+        "uploadOnSave": {
+          "type": "boolean",
+          "default": false,
+          "description": "Upload a file when you save it."
+        },
+        "downloadOnOpen": {
+          "default": false,
+          "description": "Download the server copy when you open a file: true, false or \"confirm\".",
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "confirm"
+              ]
+            }
+          ]
+        },
+        "ignore": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            ".vscode",
+            ".git",
+            ".DS_Store"
+          ],
+          "description": "Paths never transferred (gitignore style)."
+        },
+        "ignoreFile": {
+          "type": "string",
+          "description": "A file with more ignore lines (gitignore style), relative to the local folder."
+        },
+        "uploadIgnore": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Extra paths never uploaded."
+        },
+        "downloadIgnore": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Extra paths never downloaded."
+        },
+        "syncOption": {
+          "type": "object",
+          "description": "How the Sync commands behave.",
+          "properties": {
+            "delete": {
+              "type": "boolean",
+              "default": false,
+              "description": "Tick deletes of files missing on the source side (always previewed)."
+            },
+            "skipCreate": {
+              "type": "boolean",
+              "default": false,
+              "description": "Skip files that don't exist on the target yet."
+            },
+            "ignoreExisting": {
+              "type": "boolean",
+              "default": false,
+              "description": "Skip files that exist on both sides."
+            },
+            "update": {
+              "type": "boolean",
+              "default": false,
+              "description": "Only copy when the source is newer."
+            }
+          }
+        },
+        "concurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Transfers at once. Default 4 for sftp, 2 for ftp."
+        },
+        "idleTimeout": {
+          "type": "integer",
+          "default": 600,
+          "description": "Close the connection after this many idle seconds."
+        },
+        "live": {
+          "type": "boolean",
+          "default": false,
+          "description": "This is a LIVE server: red status bar and the liveGuard checks."
+        },
+        "liveGuard": {
+          "type": "object",
+          "description": "Live servers only: allow, ask or off for each kind of upload.",
+          "properties": {
+            "uploadOnSave": {
+              "type": "string",
+              "enum": [
+                "allow",
+                "ask",
+                "off"
+              ],
+              "default": "allow"
+            },
+            "watcher": {
+              "type": "string",
+              "enum": [
+                "allow",
+                "ask",
+                "off"
+              ],
+              "default": "allow"
+            },
+            "bulk": {
+              "type": "string",
+              "enum": [
+                "allow",
+                "ask",
+                "off"
+              ],
+              "default": "ask",
+              "description": "Project uploads, syncs and deploys."
+            }
+          }
+        },
+        "checkBeforeOverwrite": {
+          "type": "boolean",
+          "default": true,
+          "description": "Ask before an upload replaces a file changed on the server since you last got it."
+        },
+        "atomicUpload": {
+          "type": "boolean",
+          "default": true,
+          "description": "Upload to a temp name, then rename, so visitors never see half a file."
+        },
+        "previewThreshold": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 20,
+          "description": "Show the preview when more than this many files would transfer."
+        },
+        "remoteHash": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "off"
+          ],
+          "default": "auto",
+          "description": "\"auto\" asks the server for sha256 over SSH when possible; \"off\" compares size and time only."
+        },
+        "deploy": {
+          "type": "object",
+          "description": "Git deploys.",
+          "properties": {
+            "allowedBranches": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": [
+                "master"
+              ],
+              "description": "Live profiles: only deploy commits on these branches."
+            },
+            "allowDelete": {
+              "type": "boolean",
+              "default": false,
+              "description": "Tick server deletes for files deleted in git."
+            },
+            "markerPath": {
+              "type": "string",
+              "description": "Server path of .sftp-deploy.json. Default: one folder above remotePath."
+            }
+          }
+        },
+        "remoteTimeOffsetInHours": {
+          "type": "number",
+          "deprecationMessage": "Not needed: the server clock offset is measured."
+        },
+        "useTempFile": {
+          "type": "boolean",
+          "deprecationMessage": "Replaced by atomicUpload."
+        },
+        "openSsh": {
+          "type": "boolean",
+          "deprecationMessage": "Replaced by atomicUpload."
+        },
+        "limitOpenFilesOnRemote": {
+          "type": [
+            "boolean",
+            "number"
+          ],
+          "deprecationMessage": "Not used: concurrency limits open files."
+        },
+        "sshConfigPath": {
+          "type": "string",
+          "deprecationMessage": "Not used by this version."
+        },
+        "sshCustomParams": {
+          "type": "string",
+          "deprecationMessage": "Not used by this version."
+        },
+        "remoteExplorer": {
+          "type": "object",
+          "deprecationMessage": "Not used by this version."
+        },
+        "filePerm": {
+          "type": [
+            "number",
+            "string",
+            "boolean"
+          ],
+          "deprecationMessage": "Not used by this version."
+        },
+        "dirPerm": {
+          "type": [
+            "number",
+            "string",
+            "boolean"
+          ],
+          "deprecationMessage": "Not used by this version."
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/definitions/config"
+    },
+    {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/config"
+      }
+    }
+  ]
+}
