@@ -25,7 +25,7 @@ export interface FtpClientLike {
   remove(path: string): Promise<unknown>;
   removeDir(remoteDirPath: string): Promise<void>;
   rename(srcPath: string, destPath: string): Promise<unknown>;
-  /** Raw command (used for SITE CHMOD). */
+  /** Raw command (SITE CHMOD, and CWD to tell folders from files). */
   send(command: string): Promise<unknown>;
   close(): void;
 }
@@ -160,7 +160,10 @@ export class FtpFs implements RemoteFs {
   async stat(p: string): Promise<RemoteStat | undefined> {
     const target = posix.normalize(p);
     if (target === '/') return { type: 'dir', size: 0, mtime: 0 };
-    // Fast path for files: SIZE + MDTM.
+    // A folder first: some servers answer SIZE for folders too (e.g. 4096 on Linux), which would look like a file.
+    // A folder's time is never compared, so it isn't fetched (that would mean listing the whole parent).
+    if (await this.isDir(target)) return { type: 'dir', size: 0, mtime: 0 };
+    // Files: SIZE + MDTM.
     try {
       const size = await this.task('stat', target, () => this.client.size(target));
       const mtime = await this.fileTime(target);
@@ -168,7 +171,26 @@ export class FtpFs implements RemoteFs {
     } catch (err) {
       if (err instanceof RemoteError && (err.code === 'CONNECT_FAILED' || err.code === 'TIMEOUT')) throw err;
     }
-    // Folders, links, or servers without SIZE: look in the parent listing.
+    // Links, or servers without SIZE: look in the parent listing.
+    const e = await this.entryInParent(target);
+    return e ? { type: e.type, size: e.size, mtime: e.mtime } : undefined;
+  }
+
+  /** True when the server can change into the path (CWD), i.e. it is a folder. Goes back to / afterwards. */
+  private async isDir(target: string): Promise<boolean> {
+    try {
+      await this.task('stat', target, () => this.client.send(`CWD ${target}`));
+    } catch (err) {
+      if (err instanceof RemoteError && (err.code === 'CONNECT_FAILED' || err.code === 'TIMEOUT')) throw err;
+      return false;
+    }
+    // Paths here are always absolute, so the working folder doesn't matter; reset it anyway.
+    await this.task('stat', '/', () => this.client.send('CWD /')).catch(() => undefined);
+    return true;
+  }
+
+  /** The path's entry in its parent folder's listing, or undefined when either is missing. */
+  private async entryInParent(target: string): Promise<RemoteEntry | undefined> {
     let entries: RemoteEntry[];
     try {
       entries = await this.list(posix.dirname(target));
@@ -176,8 +198,7 @@ export class FtpFs implements RemoteFs {
       if (err instanceof RemoteError && err.code === 'NOT_FOUND') return undefined;
       throw err;
     }
-    const e = entries.find((x) => x.name === posix.basename(target));
-    return e ? { type: e.type, size: e.size, mtime: e.mtime } : undefined;
+    return entries.find((x) => x.name === posix.basename(target));
   }
 
   async download(remotePath: string, localPath: string): Promise<void> {
