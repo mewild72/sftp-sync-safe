@@ -1,0 +1,9 @@
+node_modules/
+dist/
+out/
+*.vsix
+coverage/
+.vscode/sftp.json
+.vscode/sftp-state.json
+.vscode/sftp-history.jsonl
+.env

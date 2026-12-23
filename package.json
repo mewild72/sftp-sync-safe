@@ -1,0 +1,46 @@
+{
+  "name": "sftp-sync-safe",
+  "displayName": "SFTP Sync Safe",
+  "description": "SFTP/FTP upload, download, sync and git deploy with previews, overwrite checks and a live-site guard.",
+  "version": "2.0.0",
+  "publisher": "local",
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "workspaceContains:.vscode/sftp.json",
+    "onFileSystem:sftp"
+  ],
+  "extensionDependencies": [],
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:unit": "vitest run test/unit",
+    "test:integration": "vitest run test/integration",
+    "package": "npm run typecheck && npm test && npm run build -- --production && vsce package --no-dependencies --allow-missing-repository"
+  },
+  "contributes": {},
+  "dependencies": {
+    "basic-ftp": "^6.2.6",
+    "ignore": "^7.0.18",
+    "p-queue": "^10.0.0",
+    "ssh2": "^2.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/ssh2": "^1.15.6",
+    "@types/vscode": "~1.90.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
