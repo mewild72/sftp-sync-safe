@@ -254,5 +254,108 @@ describe('TransferQueue', () => {
     await Promise.all([blocker, a, b]);
     expect(r.jobs.find((x) => x.rel === 'x.php')?.remoteMissing).toBeUndefined();
   });
+  describe('pause / resume', () => {
+    it('pause stops new jobs; running ones finish; waiting ones stay queued', async () => {
+      const r = new ManualRunner();
+      const q = new TransferQueue(r, 1, new MemoryLogger());
+      const p = q.add([j('upload', 'a'), j('upload', 'b'), j('upload', 'c')]);
+      await tick();
+      q.pause();
+      expect(q.isPaused).toBe(true);
+      r.release('upload:a');
+      await tick();
+      expect(r.started).toEqual(['upload:a']);
+      expect(q.pending.map((x) => x.rel)).toEqual(['b', 'c']);
+      q.resume();
+      expect(q.isPaused).toBe(false);
+      await tick();
+      expect(r.started).toEqual(['upload:a', 'upload:b']);
+      r.auto = true;
+      r.releaseAll();
+      expect(await p).toEqual({ ok: 3, skipped: 0, failed: [] });
+    });
+
+    it('jobs added while paused wait until resume', async () => {
+      const r = new ManualRunner();
+      r.auto = true;
+      const q = new TransferQueue(r, 4, new MemoryLogger());
+      q.pause();
+      const p = q.add([j('upload', 'a')]);
+      await tick();
+      expect(r.started).toEqual([]);
+      q.resume();
+      expect(await p).toEqual({ ok: 1, skipped: 0, failed: [] });
+    });
+
+    it('progress says paused only while paused', async () => {
+      const r = new ManualRunner();
+      const q = new TransferQueue(r, 1, new MemoryLogger());
+      const seen: QueueProgress[] = [];
+      q.onProgress((x) => seen.push(x));
+      const p = q.add([j('upload', 'a'), j('upload', 'b')]);
+      await tick();
+      q.pause();
+      expect(seen[seen.length - 1]).toMatchObject({ paused: true, done: 0, total: 2 });
+      q.resume();
+      expect(seen[seen.length - 1].paused).toBeUndefined();
+      r.auto = true;
+      r.releaseAll();
+      await p;
+    });
+
+    it('cancel while paused drops the waiting jobs and the running one still finishes', async () => {
+      const r = new ManualRunner();
+      const q = new TransferQueue(r, 1, new MemoryLogger());
+      const p = q.add([j('upload', 'a'), j('upload', 'b'), j('upload', 'c')]);
+      await tick();
+      q.pause();
+      q.cancel();
+      expect(q.pending.map((x) => x.rel)).toEqual(['a']);
+      r.release('upload:a');
+      expect(await p).toEqual({ ok: 1, skipped: 2, failed: [] });
+      q.resume();
+      await tick();
+      expect(r.started).toEqual(['upload:a']);
+    });
+
+    it('pause and resume twice are harmless', async () => {
+      const r = new ManualRunner();
+      r.auto = true;
+      const q = new TransferQueue(r, 1, new MemoryLogger());
+      q.pause();
+      q.pause();
+      q.resume();
+      q.resume();
+      expect(await q.add([j('upload', 'a')])).toEqual({ ok: 1, skipped: 0, failed: [] });
+    });
+
+    it('resets the speed sample on pause and resume, and never reports paused completions as saturated', async () => {
+      const r = new ManualRunner();
+      const calls: string[] = [];
+      const control = {
+        current: 2,
+        onDone: (saturated: boolean) => calls.push(`done:${saturated}`),
+        onRefusal: () => calls.push('refusal'),
+        resetSample: () => calls.push('reset'),
+      };
+      const q = new TransferQueue(r, 2, new MemoryLogger(), control);
+      const p = q.add([j('upload', 'a'), j('upload', 'b'), j('upload', 'c'), j('upload', 'd')]);
+      await tick();
+      q.pause();
+      r.release('upload:a');
+      await tick();
+      q.resume();
+      await tick();
+      expect(calls).toEqual(['reset', 'done:false', 'reset']);
+      r.auto = true;
+      r.releaseAll();
+      await p;
+    });
+
+    it('atOnce follows the tuner, capped at the queue limit', () => {
+      const q = new TransferQueue(new ManualRunner(), 4, new MemoryLogger(), { current: 8, onDone: () => {}, onRefusal: () => {} });
+      expect(q.atOnce).toBe(4);
+    });
+  });
 });
 

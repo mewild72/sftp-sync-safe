@@ -30,3 +30,30 @@ jobs:
         with:
           name: vsix
           path: '*.vsix'
+
+  # Runs the extension inside a real VS Code (test/vscode, see docs/TESTING.md). Linux needs a virtual display.
+  vscode:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Cache the downloaded VS Code
+        uses: actions/cache@v6
+        with:
+          path: .vscode-test
+          key: vscode-test-${{ matrix.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: vscode-test-${{ matrix.os }}-
+      - name: In-editor tests (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a npm run test:vscode
+      - name: In-editor tests (Windows)
+        if: runner.os == 'Windows'
+        run: npm run test:vscode

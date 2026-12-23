@@ -6,11 +6,18 @@ import { relFromRemote } from '../core/paths';
 import type { ProfileRuntime, RuntimeRegistry } from './RuntimeRegistry';
 import type { RemoteCopyFetcher } from './RemoteCopyFetcher';
 import { errorText } from './scanScope';
+import { RemoteEntryProbe, type ResolvedRow } from './RemoteEntryProbe';
 
 function fileType(t: EntryType): vscode.FileType {
   if (t === 'dir') return vscode.FileType.Directory;
   if (t === 'symlink') return vscode.FileType.File | vscode.FileType.SymbolicLink;
   return vscode.FileType.File;
+}
+
+/** A link shows as what it points to, flagged as a link (like VS Code's own disk provider). */
+function rowType(r: ResolvedRow): vscode.FileType {
+  const base = r.type === 'dir' ? vscode.FileType.Directory : vscode.FileType.File;
+  return r.link ? base | vscode.FileType.SymbolicLink : base;
 }
 
 /**
@@ -68,8 +75,8 @@ export class RemoteFileSystemProvider implements vscode.FileSystemProvider, vsco
   async readDirectory(uri: vscode.Uri): Promise<[string, vscode.FileType][]> {
     const rt = await this.runtime(uri);
     try {
-      const list = await rt.conn.run((rfs) => rfs.list(uri.path));
-      return list.map((e) => [e.name, fileType(e.type)]);
+      const rows = await rt.conn.run((rfs) => RemoteEntryProbe.listResolved(rfs, uri.path));
+      return rows.map((r) => [r.name, rowType(r)]);
     } catch (err) {
       throw this.wrap(err, uri);
     }
@@ -78,7 +85,7 @@ export class RemoteFileSystemProvider implements vscode.FileSystemProvider, vsco
   async createDirectory(uri: vscode.Uri): Promise<void> {
     const rt = await this.runtime(uri);
     try {
-      await rt.conn.run((rfs) => rfs.mkdir(uri.path));
+      await rt.conn.run((rfs) => rt.perms.makeDir(rfs, uri.path));
       this.changed(rt, uri, vscode.FileChangeType.Created);
     } catch (err) {
       throw this.wrap(err, uri);
@@ -92,7 +99,8 @@ export class RemoteFileSystemProvider implements vscode.FileSystemProvider, vsco
       tmp = await this.fetcher.fetch(rt.cfg, uri.path, true);
       const data = await fs.readFile(tmp);
       const rel = relFromRemote(rt.cfg, uri.path);
-      if (rel) await rt.recordEditorRead(rel, uri.path, tmp).catch((e) => this.logger.warn(`Couldn't record ${rel}: ${errorText(e)}`));
+      const record = rel ? rt.recordEditorRead(rel, uri.path, tmp) : rt.outsideSaves.recordRead(uri.path);
+      await record.catch((e) => this.logger.warn(`Couldn't record ${rel ?? uri.path}: ${errorText(e)}`));
       return data;
     } catch (err) {
       throw this.wrap(err, uri);
@@ -110,17 +118,15 @@ export class RemoteFileSystemProvider implements vscode.FileSystemProvider, vsco
     try {
       await fs.writeFile(tmp, content);
       const rel = relFromRemote(rt.cfg, uri.path);
+      const notSaved = () => vscode.FileSystemError.NoPermissions(`Not saved: ${uri.path} changed on the server and you chose not to overwrite it.`);
       if (rel) {
         const unchanged = await rt.editorUnchanged(rel, tmp);
         const result = await rt.editorUpload(rel, tmp);
         if (result === 'failed') throw vscode.FileSystemError.Unavailable(`Upload failed: ${uri.path}. See the SFTP output for details.`);
-        if (result === 'skipped' && !unchanged) {
-          throw vscode.FileSystemError.NoPermissions(`Not saved: ${uri.path} changed on the server and you chose not to overwrite it.`);
-        }
-      } else {
-        // Outside the profile's remotePath: no record to check against.
-        await rt.conn.run((rfs) => rfs.upload(tmp, uri.path));
-        this.logger.info(`Saved ${uri.path} (outside remotePath, no overwrite check).`);
+        if (result === 'skipped' && !unchanged) throw notSaved();
+      } else if ((await rt.outsideSaves.save(tmp, uri.path)) === 'skipped') {
+        // Outside the profile's remotePath: checked against what the editor read this session.
+        throw notSaved();
       }
       this.changed(rt, uri, exists ? vscode.FileChangeType.Changed : vscode.FileChangeType.Created);
     } catch (err) {
@@ -133,15 +139,17 @@ export class RemoteFileSystemProvider implements vscode.FileSystemProvider, vsco
   async delete(uri: vscode.Uri, options: { recursive: boolean }): Promise<void> {
     const rt = await this.runtime(uri);
     try {
-      const s = await rt.conn.run((rfs) => rfs.stat(uri.path));
-      if (!s) throw vscode.FileSystemError.FileNotFound(uri);
-      const isDir = s.type === 'dir';
+      // The entry's own type: a link to a folder is a link here, so only the link is removed.
+      const own = await rt.conn.run((rfs) => RemoteEntryProbe.ownType(rfs, uri.path));
+      if (!own) throw vscode.FileSystemError.FileNotFound(uri);
+      const isDir = own === 'dir';
       if (isDir && !options.recursive) {
         const list = await rt.conn.run((rfs) => rfs.list(uri.path));
         if (list.length) throw vscode.FileSystemError.NoPermissions(`${uri.path} is not empty.`);
       }
       const result = await rt.deleteRemote(uri.path, isDir);
       if (result === 'failed') throw vscode.FileSystemError.Unavailable(`Delete failed: ${uri.path}. See the SFTP output for details.`);
+      rt.outsideSaves.forget(uri.path);
       this.changed(rt, uri, vscode.FileChangeType.Deleted);
     } catch (err) {
       throw this.wrap(err, uri);
@@ -155,6 +163,7 @@ export class RemoteFileSystemProvider implements vscode.FileSystemProvider, vsco
       if (!options.overwrite && (await rt.conn.run((rfs) => rfs.stat(newUri.path)))) throw vscode.FileSystemError.FileExists(newUri);
       await rt.conn.run((rfs) => rfs.rename(oldUri.path, newUri.path));
       const oldRel = relFromRemote(rt.cfg, oldUri.path);
+      rt.outsideSaves.forget(oldUri.path);
       if (oldRel) {
         rt.state.delete(rt.key, oldRel);
         rt.state.delete(rt.editorKey, oldRel);

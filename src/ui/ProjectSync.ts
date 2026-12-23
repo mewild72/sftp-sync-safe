@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import * as fs from 'node:fs/promises';
 import type { LocalEntry, Plan, ResolvedConfig } from '../types';
 import { scanLocal } from '../core/LocalScanner';
 import { scanRemote, type ScannedRemoteEntry } from '../core/RemoteScanner';
@@ -8,17 +9,24 @@ import { sha256File } from '../core/hash';
 import { relFromRemote, toLocal, toRemote } from '../core/paths';
 import type { Logger } from '../types';
 import type { ProfileRuntime, RuntimeRegistry } from './RuntimeRegistry';
-import type { PlanPreview } from './PlanPreview';
-import type { PlanRunner } from './PlanRunner';
-import { errorText, hashCandidates, isNotFound, prefixKeys, scopedMatcher, scopePrefix } from './scanScope';
+import type { PlanRunner, PlanRunOutcome } from './PlanRunner';
+import { errorText, hashCandidates, isNotFound, prefixKeys, profileLabel, scopedMatcher, scopePrefix } from './scanScope';
 
 export type ProjectMode = 'downloadProject' | 'uploadProject' | 'compareProject' | 'syncRemoteToLocal' | 'syncLocalToRemote' | 'syncBoth';
+/** Modes that run; Compare goes to the Compare view instead (comparePlan / compareFiles). */
+export type RunMode = Exclude<ProjectMode, 'compareProject'>;
 
 interface ModeInfo {
   title: string;
   matcher: 'download' | 'upload' | 'base';
   /** Server folder missing = treat as empty (uploads) or stop with the message (downloads). */
   remoteMissingOk: boolean;
+}
+
+/** For Upload to All Profiles: name the profile in titles, report nothing, throw errors to the caller. */
+export interface ProjectRunOptions {
+  quiet?: boolean;
+  liveApproved?: boolean;
 }
 
 const MODES: Record<ProjectMode, ModeInfo> = {
@@ -32,44 +40,73 @@ const MODES: Record<ProjectMode, ModeInfo> = {
 
 /**
  * Download / Upload / Compare Project and the three syncs, for the whole project or one folder:
- * scan both sides, compare against the records, plan, then preview / run.
+ * scan both sides, compare against the records, plan, then preview / run. Compare plans are handed
+ * back (comparePlan / compareFiles) for the Compare view.
  */
 export class ProjectSync {
   constructor(
     private readonly registry: RuntimeRegistry,
     private readonly runner: PlanRunner,
-    private readonly preview: PlanPreview,
     private readonly logger: Logger,
     private readonly afterRun: (cfg: ResolvedConfig) => void,
   ) {}
 
-  /** subRel: '' for the whole project, or a folder rel path. */
-  async run(cfg: ResolvedConfig, mode: ProjectMode, subRel = ''): Promise<void> {
+  /** subRel: '' for the whole project, or a folder rel path. Undefined = nothing ran. */
+  async run(cfg: ResolvedConfig, mode: RunMode, subRel = '', opts: ProjectRunOptions = {}): Promise<PlanRunOutcome | undefined> {
     const info = MODES[mode];
     const prefix = scopePrefix(subRel);
-    const title = prefix ? `${info.title}: ${prefix}` : info.title;
+    const base = prefix ? `${info.title}: ${prefix}` : info.title;
+    const title = opts.quiet ? `${base} → ${profileLabel(cfg)}` : base;
     let plan: Plan | undefined;
     try {
       const rt = await this.registry.get(cfg);
       plan = await this.buildPlan(rt, mode, prefix, title);
     } catch (err) {
       this.logger.error(`${title} failed`, err);
+      if (opts.quiet) throw err;
       void vscode.window.showErrorMessage(`${title} failed: ${errorText(err)}`);
-      return;
+      return undefined;
     }
-    if (!plan) return;
+    if (!plan) return undefined;
     plan = { ...plan, title };
-    if (mode === 'compareProject') {
-      this.preview.show(plan);
-      return;
-    }
     const rt = await this.registry.get(cfg);
     const source = mode.startsWith('sync') ? 'sync' : 'command';
-    const outcome = await this.runner.run(cfg, plan, rt.queue, { source });
+    const outcome = await this.runner.run(cfg, plan, rt.queue, { source, quiet: opts.quiet, liveApproved: opts.liveApproved });
     if (outcome) this.afterRun(cfg);
+    return outcome;
   }
 
-  private async buildPlan(rt: ProfileRuntime, mode: ProjectMode, prefix: string, title: string): Promise<Plan | undefined> {
+  /** Compare plan (download direction, never run) for the whole project or one folder. Throws on errors. */
+  async comparePlan(cfg: ResolvedConfig, subRel = ''): Promise<Plan> {
+    const prefix = scopePrefix(subRel);
+    const title = prefix ? `Compare: ${prefix}` : 'Compare project';
+    return this.buildPlan(await this.registry.get(cfg), 'compareProject', prefix, title);
+  }
+
+  /**
+   * Compare plan for single files: looks each one up on both sides instead of scanning folders.
+   * Ignored files are left out. Throws on errors.
+   */
+  async compareFiles(cfg: ResolvedConfig, rels: string[]): Promise<Plan> {
+    const rt = await this.registry.get(cfg);
+    const base = (await rt.rules()).base;
+    const wanted = rels.filter((rel) => rel && !base.ignores(rel, false));
+    const local = new Map<string, LocalEntry>();
+    const remote = new Map<string, ScannedRemoteEntry>();
+    await Promise.all(
+      wanted.map(async (rel) => {
+        const [l, r] = await Promise.all([
+          fs.stat(toLocal(cfg, rel)).catch(() => undefined),
+          rt.conn.run((rfs) => rfs.stat(toRemote(cfg, rel))),
+        ]);
+        if (l?.isFile()) local.set(rel, { rel, type: 'file', size: l.size, mtime: l.mtimeMs });
+        if (r) remote.set(rel, { rel, name: rel.slice(rel.lastIndexOf('/') + 1), ...r });
+      }),
+    );
+    return { ...(await this.planFrom(rt, 'compareProject', local, remote)), title: 'Compare files' };
+  }
+
+  private async buildPlan(rt: ProfileRuntime, mode: ProjectMode, prefix: string, title: string): Promise<Plan> {
     const info = MODES[mode];
     const cfg = rt.cfg;
     const rules = await rt.rules();
@@ -89,31 +126,42 @@ export class ProjectSync {
           remote = new Map();
         }
         progress.report({ message: 'Comparing' });
-        const clockOffsetMs = remote.size ? await rt.clockOffset() : 0;
-        const remoteHashes = await this.remoteHashes(rt, local, remote);
-        const comparer = new Comparer({
-          state: rt.state,
-          profileKey: rt.key,
-          clockOffsetMs,
-          hashLocal: (rel) => sha256File(toLocal(cfg, rel)),
-          remoteHashes,
-        });
-        const planner = new Planner(cfg, comparer);
-        switch (mode) {
-          case 'downloadProject':
-          case 'compareProject':
-            return planner.planDownloadProject(local, remote);
-          case 'uploadProject':
-            return planner.planUploadProject(local, remote);
-          case 'syncRemoteToLocal':
-            return planner.planSync('download', local, remote);
-          case 'syncLocalToRemote':
-            return planner.planSync('upload', local, remote);
-          case 'syncBoth':
-            return planner.planSync('both', local, remote);
-        }
+        return this.planFrom(rt, mode, local, remote);
       },
     );
+  }
+
+  /** Compares two scans against the records and plans them for the mode. */
+  private async planFrom(
+    rt: ProfileRuntime,
+    mode: ProjectMode,
+    local: Map<string, LocalEntry>,
+    remote: Map<string, ScannedRemoteEntry>,
+  ): Promise<Plan> {
+    const cfg = rt.cfg;
+    const clockOffsetMs = remote.size ? await rt.clockOffset() : 0;
+    const remoteHashes = await this.remoteHashes(rt, local, remote);
+    const comparer = new Comparer({
+      state: rt.state,
+      profileKey: rt.key,
+      clockOffsetMs,
+      hashLocal: (rel) => sha256File(toLocal(cfg, rel)),
+      remoteHashes,
+    });
+    const planner = new Planner(cfg, comparer);
+    switch (mode) {
+      case 'downloadProject':
+      case 'compareProject':
+        return planner.planDownloadProject(local, remote);
+      case 'uploadProject':
+        return planner.planUploadProject(local, remote);
+      case 'syncRemoteToLocal':
+        return planner.planSync('download', local, remote);
+      case 'syncLocalToRemote':
+        return planner.planSync('upload', local, remote);
+      case 'syncBoth':
+        return planner.planSync('both', local, remote);
+    }
   }
 
   private async scanLocalSafe(root: string, matcher: Parameters<typeof scanLocal>[1]): Promise<Map<string, LocalEntry>> {

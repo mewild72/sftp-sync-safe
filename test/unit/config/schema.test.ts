@@ -24,8 +24,23 @@ describe('validateAndResolve defaults', () => {
       concurrency: 8, idleTimeout: 600, live: false,
       liveGuard: { uploadOnSave: 'allow', watcher: 'allow', bulk: 'ask' },
       checkBeforeOverwrite: true, atomicUpload: true, previewThreshold: 20, remoteHash: 'auto',
-      deploy: { allowedBranches: ['master'], allowDelete: false, markerPath: undefined }, unknownKeys: [],
+      deploy: { allowedBranches: ['master'], allowDelete: false, markerPath: undefined },
+      remoteExplorer: { filesExclude: [], order: 0 }, unknownKeys: [],
     });
+  });
+
+  it('reads remoteExplorer (old plugin key), merges it per profile and checks its values', () => {
+    const r = run('{"host": "h", "remoteExplorer": {"filesExclude": ["**/*.log", "cache/"], "order": 2},'
+      + ' "profiles": {"p": {"remoteExplorer": {"order": -1}}}}', { profile: 'p' });
+    expect(r.errors).toEqual([]);
+    expect(r.config?.remoteExplorer).toEqual({ filesExclude: ['**/*.log', 'cache/'], order: -1 });
+    expect(run('{"host": "h", "remoteExplorer": {"order": 1.5}}').config?.remoteExplorer).toEqual({ filesExclude: [], order: 1.5 });
+    const bad = run('{\n "host": "h",\n "remoteExplorer": {"filesExclude": ".git", "order": "1"}\n}');
+    expect(bad.errors.map((e) => [e.key, e.line, e.message])).toEqual([
+      ['remoteExplorer.filesExclude', 3, 'must be a list of text values, e.g. ["node_modules"]'],
+      ['remoteExplorer.order', 3, 'must be a number, e.g. 1'],
+    ]);
+    expect(run('{"host": "h", "remoteExplorer": {"foo": 1}}').config?.unknownKeys).toEqual(['remoteExplorer.foo']);
   });
 
   it('uses ftp defaults', () => {

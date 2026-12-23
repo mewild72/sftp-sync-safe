@@ -1,6 +1,7 @@
 /**
  * A small SSH/SFTP server for integration tests: 127.0.0.1, random port, files in a temp folder.
  * Auth: password, publickey, keyboard-interactive. Exec answers `sha256sum`. Direct-tcpip for hop tests.
+ * SETSTAT/FSETSTAT with a mode are remembered per path (Windows can't store POSIX modes) and reported by STAT.
  */
 import { createHash } from 'node:crypto';
 import { constants as fsc, type Stats as FsStats } from 'node:fs';
@@ -42,9 +43,11 @@ export interface SftpTestServer {
   /** The server's public host key blob (SSH wire format), as clients see it. */
   hostKeyBlob: Buffer;
   /** Counters for tests. */
-  stats: { connections: number; execs: number; tcpip: number; authFailures: number };
+  stats: { connections: number; execs: number; tcpip: number; authFailures: number; chmods: number };
   /** Local path for a remote path. */
   local(remote: string): string;
+  /** Mode bits last set over SFTP on a remote path (undefined = never set since it was created). */
+  modeOf(remote: string): number | undefined;
   /** Drops every client connection (simulates a network cut). */
   dropAll(): void;
   close(): Promise<void>;
@@ -52,9 +55,9 @@ export interface SftpTestServer {
 
 type Handle = { kind: 'file'; fh: fs.FileHandle } | { kind: 'dir'; path: string; done: boolean };
 
-function attrsOf(st: FsStats): Attributes {
+function attrsOf(st: FsStats, setMode?: number): Attributes {
   return {
-    mode: st.mode,
+    mode: setMode === undefined ? st.mode : (st.mode & ~0o7777) | setMode,
     uid: 0,
     gid: 0,
     size: st.size,
@@ -105,7 +108,10 @@ export async function startSftpTestServer(opts: SftpTestServerOptions = {}): Pro
   const client = ssh2.utils.generateKeyPairSync('ed25519');
   const encrypted = ssh2.utils.generateKeyPairSync('ed25519', { passphrase: keyPassphrase, cipher: 'aes256-ctr', rounds: 4 });
   const allowedKeys = [client.public, encrypted.public].map((k) => ssh2.utils.parseKey(k) as ParsedKey);
-  const stats = { connections: 0, execs: 0, tcpip: 0, authFailures: 0 };
+  const stats = { connections: 0, execs: 0, tcpip: 0, authFailures: 0, chmods: 0 };
+  /** local path -> mode set by SETSTAT/FSETSTAT. */
+  const modes = new Map<string, number>();
+  const handlePaths = new WeakMap<fs.FileHandle, string>();
   const conns = new Set<Connection>();
   const sockets = new Set<net.Socket>();
 
@@ -152,6 +158,12 @@ export async function startSftpTestServer(opts: SftpTestServerOptions = {}): Pro
     const fail = (id: number, err: unknown) => sftp.status(id, statusOf(err));
     const wrap = (id: number, fn: () => Promise<void>) => { fn().catch((e) => fail(id, e)); };
     const setAttrs = async (p: string | fs.FileHandle, a: Attributes) => {
+      if (typeof p === 'string') await fs.stat(p); // missing path -> NO_SUCH_FILE
+      if (a.mode !== undefined) {
+        stats.chmods++;
+        const at = typeof p === 'string' ? p : handlePaths.get(p);
+        if (at) modes.set(at, a.mode & 0o7777);
+      }
       if (a.mtime !== undefined && a.atime !== undefined) {
         if (typeof p === 'string') await fs.utimes(p, a.atime, a.mtime);
         else await p.utimes(a.atime, a.mtime);
@@ -161,7 +173,10 @@ export async function startSftpTestServer(opts: SftpTestServerOptions = {}): Pro
     sftp.on('OPEN', (id, filename, flags) => wrap(id, async () => {
       const mode = ssh2.utils.sftp.flagsToString(flags);
       if (!mode) return void sftp.status(id, STATUS_CODE.OP_UNSUPPORTED);
+      const exists = await fs.access(local(filename), fsc.F_OK).then(() => true, () => false);
+      if (!exists) modes.delete(local(filename));
       const fh = await fs.open(local(filename), mode);
+      handlePaths.set(fh, local(filename));
       sftp.handle(id, newHandle({ kind: 'file', fh }));
     }));
     sftp.on('READ', (id, hb, offset, len) => wrap(id, async () => {
@@ -188,7 +203,7 @@ export async function startSftpTestServer(opts: SftpTestServerOptions = {}): Pro
     sftp.on('FSTAT', (id, hb) => wrap(id, async () => {
       const h = get(hb);
       if (h?.kind !== 'file') return void sftp.status(id, STATUS_CODE.FAILURE);
-      sftp.attrs(id, attrsOf(await h.fh.stat()));
+      sftp.attrs(id, attrsOf(await h.fh.stat(), modes.get(handlePaths.get(h.fh) ?? '')));
     }));
     sftp.on('FSETSTAT', (id, hb, attrs) => wrap(id, async () => {
       const h = get(hb);
@@ -196,8 +211,8 @@ export async function startSftpTestServer(opts: SftpTestServerOptions = {}): Pro
       await setAttrs(h.fh, attrs);
       ok(id);
     }));
-    sftp.on('STAT', (id, p) => wrap(id, async () => { sftp.attrs(id, attrsOf(await fs.stat(local(p)))); }));
-    sftp.on('LSTAT', (id, p) => wrap(id, async () => { sftp.attrs(id, attrsOf(await fs.lstat(local(p)))); }));
+    sftp.on('STAT', (id, p) => wrap(id, async () => { sftp.attrs(id, attrsOf(await fs.stat(local(p)), modes.get(local(p)))); }));
+    sftp.on('LSTAT', (id, p) => wrap(id, async () => { sftp.attrs(id, attrsOf(await fs.lstat(local(p)), modes.get(local(p)))); }));
     sftp.on('SETSTAT', (id, p, attrs) => wrap(id, async () => { await setAttrs(local(p), attrs); ok(id); }));
     sftp.on('OPENDIR', (id, p) => wrap(id, async () => {
       const st = await fs.stat(local(p));
@@ -213,19 +228,26 @@ export async function startSftpTestServer(opts: SftpTestServerOptions = {}): Pro
       const entries = await Promise.all(names.map(async (n) => {
         const st = await fs.lstat(path.join(h.path, n));
         const longname = `${st.isDirectory() ? 'd' : '-'}rw-r--r-- 1 u g ${st.size} Jan 1 00:00 ${n}`;
-        return { filename: n, longname, attrs: attrsOf(st) };
+        return { filename: n, longname, attrs: attrsOf(st, modes.get(path.join(h.path, n))) };
       }));
       if (entries.length === 0) sftp.status(id, STATUS_CODE.EOF);
       else sftp.name(id, entries);
     }));
-    sftp.on('MKDIR', (id, p) => wrap(id, async () => { await fs.mkdir(local(p)); ok(id); }));
+    sftp.on('MKDIR', (id, p) => wrap(id, async () => { await fs.mkdir(local(p)); modes.delete(local(p)); ok(id); }));
     sftp.on('RMDIR', (id, p) => wrap(id, async () => { await fs.rmdir(local(p)); ok(id); }));
-    sftp.on('REMOVE', (id, p) => wrap(id, async () => { await fs.unlink(local(p)); ok(id); }));
+    sftp.on('REMOVE', (id, p) => wrap(id, async () => { await fs.unlink(local(p)); modes.delete(local(p)); ok(id); }));
+    /** A rename carries the remembered mode with the file. */
+    const moveMode = (from: string, to: string) => {
+      const m = modes.get(from);
+      modes.delete(from);
+      if (m === undefined) modes.delete(to); else modes.set(to, m);
+    };
     sftp.on('RENAME', (id, from, to) => wrap(id, async () => {
       // SFTP v3: plain rename must not overwrite.
       const exists = await fs.access(local(to), fsc.F_OK).then(() => true, () => false);
       if (exists) return void sftp.status(id, STATUS_CODE.FAILURE, 'target exists');
       await fs.rename(local(from), local(to));
+      moveMode(local(from), local(to));
       ok(id);
     }));
     sftp.on('REALPATH', (id, p) => {
@@ -239,6 +261,7 @@ export async function startSftpTestServer(opts: SftpTestServerOptions = {}): Pro
       const l2 = data.readUInt32BE(4 + l1);
       const to = data.subarray(8 + l1, 8 + l1 + l2).toString('utf8');
       await fs.rename(local(from), local(to)); // overwrites
+      moveMode(local(from), local(to));
       ok(id);
     }));
     sftp.on('close', () => {
@@ -315,6 +338,7 @@ export async function startSftpTestServer(opts: SftpTestServerOptions = {}): Pro
     hostKeyBlob,
     stats,
     local,
+    modeOf: (remote) => modes.get(local(remote)),
     dropAll() {
       for (const s of sockets) s.destroy();
       for (const c of conns) c.end();

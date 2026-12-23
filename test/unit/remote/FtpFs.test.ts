@@ -5,12 +5,15 @@ import { Readable, Writable } from 'node:stream';
 import { FileInfo, FileType, FTPError, type AccessOptions } from 'basic-ftp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FtpFs, ftpAccessOptions, type FtpClientLike } from '../../../src/remote/FtpFs';
-import { RemoteError } from '../../../src/types';
+import { Executor } from '../../../src/core/Executor';
+import { RecentWritesMap } from '../../../src/core/RecentWritesMap';
+import { RemoteError, type RemoteFs } from '../../../src/types';
 import { makeConfig } from '../../helpers/config';
-import { MemoryLogger, ScriptedPrompter } from '../../helpers/fakes';
-import { MemoryRemoteFs } from '../../helpers/MemoryRemoteFs';
+import { FixedConflicts, MemoryHistory, MemoryLogger, MemoryState, ScriptedPrompter } from '../../helpers/fakes';
+import { FakeConnection, MemoryRemoteFs } from '../../helpers/MemoryRemoteFs';
 
-// No FTP server library is approved, so basic-ftp's Client is replaced by this fake over MemoryRemoteFs.
+// Fast unit tests: basic-ftp's Client is replaced by this fake over MemoryRemoteFs.
+// test/integration/ftp.test.ts runs FtpFs against a real FTP server (ftp-srv).
 const ftpErr = (code: number, message: string) => new FTPError({ code, message } as never);
 
 class FakeFtpClient implements FtpClientLike {
@@ -18,6 +21,8 @@ class FakeFtpClient implements FtpClientLike {
   accessed?: AccessOptions;
   loginError?: unknown;
   supportsSize = true;
+  /** false = plain LIST without times (servers with no MLSD). */
+  listTimes = true;
   inFlight = 0;
   overlap = false;
   constructor(public server = new MemoryRemoteFs()) {}
@@ -46,7 +51,7 @@ class FakeFtpClient implements FtpClientLike {
         const i = new FileInfo(e.name);
         i.type = e.type === 'dir' ? FileType.Directory : FileType.File;
         i.size = e.size;
-        if (e.mtime) i.modifiedAt = new Date(e.mtime);
+        if (e.mtime && this.listTimes) i.modifiedAt = new Date(e.mtime);
         return i;
       });
     });
@@ -104,6 +109,17 @@ class FakeFtpClient implements FtpClientLike {
       if (this.server.get(to) !== undefined) throw ftpErr(553, 'Rename failed: file exists');
       await this.server.rename(from, to);
       return {};
+    });
+  }
+  sent: string[] = [];
+  siteChmod = true;
+  send(command: string) {
+    return this.op(async () => {
+      this.sent.push(command);
+      const m = /^SITE CHMOD ([0-7]+) (.+)$/.exec(command);
+      if (!m || !this.siteChmod) throw ftpErr(500, "'SITE CHMOD': command not understood");
+      await this.server.chmod(m[2], parseInt(m[1], 8));
+      return { code: 200, message: 'SITE CHMOD command successful' };
     });
   }
   close() { this.closed = true; }
@@ -200,6 +216,17 @@ describe('FtpFs', () => {
     expect(await f.stat('/d/g')).toEqual({ type: 'file', size: 4, mtime: 5000 });
   });
 
+  it('listing without times (no MLSD): file times come from MDTM, so list and stat agree', async () => {
+    const { f, client } = await connect();
+    client.listTimes = false;
+    client.server.put('/t/a.txt', 'abc', 7000);
+    await f.mkdir('/t/sub');
+    const list = await f.list('/t');
+    expect(list.find((e) => e.name === 'a.txt')?.mtime).toBe(7000);
+    expect((await f.stat('/t/a.txt'))?.mtime).toBe(7000);
+    expect(list.find((e) => e.name === 'sub')?.mtime).toBe(0);
+  });
+
   it('upload into a missing folder -> NOT_FOUND (so the caller can mkdir), denied -> PERMISSION', async () => {
     const { f } = await connect();
     const local = path.join(tmp, 'u.txt');
@@ -238,6 +265,37 @@ describe('FtpFs', () => {
     client.server.put('/p/a', '1');
     await Promise.all([f.list('/p'), f.stat('/p/a'), f.readText('/p/a'), f.list('/p')]);
     expect(client.overlap).toBe(false);
+  });
+
+  it('chmod sends SITE CHMOD with an octal mode; a refusal is a RemoteError', async () => {
+    const { f, client } = await connect();
+    client.server.put('/site/a b.php', 'x');
+    await f.chmod('/site/a b.php', 0o640);
+    await f.chmod('/site/a b.php', 0o7);
+    expect(client.sent).toEqual(['SITE CHMOD 640 /site/a b.php', 'SITE CHMOD 007 /site/a b.php']);
+    expect(client.server.modeOf('/site/a b.php')).toBe(0o7);
+    client.siteChmod = false;
+    await expect(f.chmod('/site/a b.php', 0o644)).rejects.toMatchObject({ code: 'UNKNOWN', message: expect.stringContaining('Setting permissions failed') });
+    expect((f as RemoteFs).reportsMode).toBeUndefined();
+  });
+
+  it('Executor over FTP: filePerm via SITE CHMOD; refused -> one warning, upload still ok', async () => {
+    const { f, client } = await connect();
+    client.server.put('/srv/site/.keep', '');
+    const localRoot = await fs.mkdtemp(path.join(tmp, 'ftp-exec-'));
+    await fs.writeFile(path.join(localRoot, 'a.txt'), 'a');
+    await fs.writeFile(path.join(localRoot, 'b.txt'), 'b');
+    const logger = new MemoryLogger();
+    const ex = new Executor({
+      cfg: makeConfig({ protocol: 'ftp', localRoot, filePerm: 0o644 }), profileKey: 'k', conn: new FakeConnection(f),
+      state: new MemoryState(), history: new MemoryHistory(), recent: new RecentWritesMap(), conflicts: new FixedConflicts(), logger,
+    });
+    expect(await ex.run({ kind: 'upload', rel: 'a.txt', source: 'command', remoteMissing: true })).toBe('ok');
+    expect(client.sent).toEqual(['SITE CHMOD 644 /srv/site/a.txt']);
+    client.siteChmod = false;
+    expect(await ex.run({ kind: 'upload', rel: 'b.txt', source: 'command', remoteMissing: true })).toBe('ok');
+    expect(client.server.get('/srv/site/b.txt')).toBe('b');
+    expect(logger.lines.filter((l) => l.startsWith('warn') && l.includes('Could not set permissions 644'))).toHaveLength(1);
   });
 
   it('after close, calls fail with CONNECT_FAILED', async () => {

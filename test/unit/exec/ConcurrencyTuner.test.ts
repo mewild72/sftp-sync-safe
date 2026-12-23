@@ -79,6 +79,62 @@ describe('ConcurrencyTuner', () => {
   });
 });
 
+describe('ConcurrencyTuner with file sizes', () => {
+  const MB = 1024 * 1024;
+  /** Feeds completions of the given byte sizes, `msEach` apart. */
+  function feedSized(t: ConcurrencyTuner, clock: { t: number }, sizes: Array<number | undefined>, msEach: number): void {
+    for (const size of sizes) {
+      clock.t += msEach;
+      t.onDone(true, size);
+    }
+  }
+  const times = (n: number, size: number | undefined) => Array.from({ length: n }, () => size);
+
+  it('does not switch just because the trial level got small files', () => {
+    const { t, clock, logger } = make();
+    feedSized(t, clock, times(5, 4 * MB), 100);              // 8 at once: big files, 10 files/s, ~40 MB/s
+    expect(t.current).toBe(4);
+    feedSized(t, clock, [...times(8, 4 * MB), ...times(5, 1024)], 20); // 4 at once: tiny files, 50 files/s but ~3 MB/s
+    expect(t.current).toBe(8);
+    expect(logger.lines.join()).not.toContain('faster');
+  });
+
+  it('switches when the other level moves more bytes per second, even with fewer files', () => {
+    const { t, clock, logger } = make();
+    feedSized(t, clock, times(5, 1024), 10);                 // 8 at once: tiny files, 100 files/s, ~6.5 MB/s
+    feedSized(t, clock, [...times(8, 1024), ...times(5, 2 * MB)], 50); // 4 at once: 20 files/s of 2 MB, ~43 MB/s
+    expect(t.current).toBe(4);
+    expect(logger.lines.join()).toContain('4 files at once is faster than 8');
+    expect(logger.lines.join()).toContain('MB/s');
+  });
+
+  it('jobs without a size count as the per-file cost only', () => {
+    const clock = { t: 0 };
+    const t = new ConcurrencyTuner({ max: 8, label: 'x', logger: new MemoryLogger(), window: 4, recheckEvery: 20, perFileBytes: 1000, now: () => clock.t });
+    feedSized(t, clock, times(5, undefined), 10);            // 1000 bytes per file at 100 files/s = 100 KB/s
+    feedSized(t, clock, [...times(8, 0), ...times(5, 0)], 9); // size 0 = same work per file, ~11% faster: switches
+    expect(t.current).toBe(4);
+  });
+
+  it('the queue passes plan sizes through, for finished transfers only', async () => {
+    const seen: Array<number | undefined> = [];
+    const control = { current: 1, onDone(_s: boolean, bytes?: number) { seen.push(bytes); }, onRefusal() {} };
+    const runner = { async run(job: TransferJob): Promise<RunResult> { return job.rel === 'skip.txt' ? 'skipped' : 'ok'; } };
+    const q = new TransferQueue(runner, 1, new MemoryLogger(), control);
+    await q.runPlan({
+      title: 't', direction: 'upload', needsConfirm: false,
+      counts: { newOnServer: 0, changedOnServer: 0, changedInBoth: 0, changedLocally: 3, onlyLocal: 0, same: 0 },
+      actions: [
+        { kind: 'upload', rel: 'a.txt', category: 'changedLocally', checked: true, size: 500 },
+        { kind: 'upload', rel: 'skip.txt', category: 'changedLocally', checked: true, size: 700 },
+        { kind: 'upload', rel: 'nosize.txt', category: 'changedLocally', checked: true },
+        { kind: 'deleteRemote', rel: 'gone.txt', category: 'onlyLocal', checked: true, size: 900 },
+      ],
+    }, 'command');
+    expect(seen).toEqual([500, undefined, undefined, undefined]);
+  });
+});
+
 describe('isServerBusy', () => {
   it('spots busy-server refusals but not login, permission or missing files', () => {
     expect(isServerBusy(new RemoteError('UNKNOWN', 'Upload failed: the server refused (Failure) on /a'))).toBe(true);
@@ -138,5 +194,25 @@ describe('TransferQueue with a speed control', () => {
     const q = new TransferQueue(runner, 8, new MemoryLogger(), tuner);
     await q.add(Array.from({ length: 80 }, (_, i) => j(`f${i}`)));
     expect(tuner.current).toBe(8);
+  });
+  it('resetSample drops a partial sample, so paused time is not measured as slow', () => {
+    const { t, clock } = make();
+    feed(t, clock, 3, 10);          // part of a sample at 8 at once
+    clock.t += 60_000;              // paused for a minute
+    t.resetSample();
+    feed(t, clock, 5, 10);          // a fresh full sample: 100 files/s
+    expect(t.current).toBe(4);      // moved on to try 4, as with no pause
+    feed(t, clock, 8 + 5, 25);      // 4 at once: 40 files/s
+    expect(t.current).toBe(8);      // 8 kept: the paused minute never counted against it
+  });
+
+  it('without resetSample the paused gap would have skewed the sample (control check)', () => {
+    const { t, clock } = make();
+    feed(t, clock, 3, 10);
+    clock.t += 60_000;
+    feed(t, clock, 2, 10);          // the sample spans the pause: looks very slow at 8
+    expect(t.current).toBe(4);
+    feed(t, clock, 8 + 5, 25);      // 4 at once: 40 files/s looks faster than the skewed 8
+    expect(t.current).toBe(4);
   });
 });

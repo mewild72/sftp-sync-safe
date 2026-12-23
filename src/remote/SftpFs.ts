@@ -57,6 +57,7 @@ function cb<T>(fn: (done: (err: Error | null | undefined, v?: T) => void) => voi
 /** One SSH connection (plus hops) with an SFTP channel. */
 export class SftpFs implements RemoteFs {
   readonly protocol = 'sftp' as const;
+  readonly reportsMode = true;
   private lost = false;
   private closing = false;
   private hashUnsupported = false;
@@ -154,7 +155,7 @@ export class SftpFs implements RemoteFs {
   async stat(p: string): Promise<RemoteStat | undefined> {
     try {
       const st = await this.call<Stats>('stat', p, (d) => this.sftp.stat(p, d));
-      return { type: typeOfMode(st.mode), size: st.size ?? 0, mtime: (st.mtime ?? 0) * 1000 };
+      return { type: typeOfMode(st.mode), size: st.size ?? 0, mtime: (st.mtime ?? 0) * 1000, mode: st.mode & 0o7777 };
     } catch (err) {
       if (err instanceof RemoteError && err.code === 'NOT_FOUND') return undefined;
       throw err;
@@ -227,6 +228,10 @@ export class SftpFs implements RemoteFs {
       }
     });
     return supported;
+  }
+
+  async chmod(p: string, mode: number): Promise<void> {
+    await this.call<void>('chmod', p, (d) => this.sftp.chmod(p, mode, d));
   }
 
   async readText(p: string): Promise<string | undefined> {
@@ -394,6 +399,8 @@ function connectClient(c: ConnectConfig, prompter: Prompter, timeoutMs: number,
       client.end();
       if (hostKeyError) reject(hostKeyError);
       else if (cancelled) reject(new RemoteError('CANCELLED', `Login to ${where} cancelled`));
+      // By level first: ssh2's handshake timeout says "...waiting for handshake" but is a TIMEOUT (retried), not a refusal.
+      else if (err.level === 'client-timeout') reject(connectError(err, where, timeoutMs));
       else if (err.level === 'client-authentication') {
         reject(new RemoteError('AUTH_FAILED', `Login failed for ${where}: wrong user name, password or key`));
       } else if (err.level === 'protocol' || err.level === 'handshake' || /handshake|algorithm/i.test(err.message)) {

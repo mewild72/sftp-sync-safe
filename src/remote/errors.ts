@@ -3,7 +3,7 @@ import { RemoteError, type RemoteErrorCode } from '../types';
 /** What the user was doing, in plain words ("Upload failed: ..."). */
 export type RemoteOp =
   | 'list' | 'stat' | 'download' | 'upload' | 'mkdir' | 'remove' | 'removeDir'
-  | 'rename' | 'readText' | 'writeText' | 'hash' | 'clock';
+  | 'rename' | 'readText' | 'writeText' | 'hash' | 'clock' | 'chmod';
 
 const OP_LABEL: Record<RemoteOp, string> = {
   list: 'Listing',
@@ -18,6 +18,7 @@ const OP_LABEL: Record<RemoteOp, string> = {
   writeText: 'Writing',
   hash: 'Hashing',
   clock: 'Clock check',
+  chmod: 'Setting permissions',
 };
 
 const REASON: Record<RemoteErrorCode, string> = {

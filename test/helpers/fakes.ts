@@ -1,4 +1,4 @@
-import type { ConflictResolver, HistoryEntry, HistoryLog, HostKeyStore, Logger, Prompter, SecretStore, FileRecord, StateStore } from '../../src/types';
+import type { ConflictResolver, HistoryEntry, HistoryLog, HostKeyStore, Logger, Prompter, SecretStore, FileRecord, OverwriteContext, StateStore } from '../../src/types';
 import { fingerprintOf, hostIdOf, type HostKeyCheck } from '../../src/remote/HostKeyVerifier';
 import { keyTypeOfBlob } from '../../src/remote/KnownHosts';
 
@@ -41,8 +41,9 @@ export class MemoryHistory implements HistoryLog {
 
 export class FixedConflicts implements ConflictResolver {
   asked: string[] = [];
+  contexts: Array<OverwriteContext | undefined> = [];
   constructor(public answer: 'overwrite' | 'skip' = 'skip') {}
-  async resolveOverwrite(_cfg: unknown, rel: string) { this.asked.push(rel); return this.answer; }
+  async resolveOverwrite(_cfg: unknown, rel: string, ctx?: OverwriteContext) { this.asked.push(rel); this.contexts.push(ctx); return this.answer; }
 }
 
 export class MemoryHostKeys implements HostKeyStore {

@@ -63,26 +63,77 @@ If your file still holds a plain password, the extension offers to move it into 
 | `deploy.allowDelete` | `false` | Whether a git deploy deletes files removed in git |
 | `deploy.markerPath` | one folder above `remotePath` | Where `.sftp-deploy.json` (the live commit) is kept |
 | `idleTimeout` | `600` | Seconds before an unused connection closes |
+| `remoteExplorer.filesExclude` | `[]` | Old-plugin key, now used. Patterns (like `.gitignore`, relative to `remotePath`) of files and folders hidden in the Remote Explorer, e.g. `["**/*.log", "cache/"]`. Only hides them there; transfers use `ignore` |
+| `remoteExplorer.order` | `0` | Position of this config among several in the Remote Explorer: lower first, equal ones in file order |
 
 `remoteTimeOffsetInHours`, `useTempFile` and `openSsh` are no longer needed: the clock difference is measured, and uploads are atomic by default.
+
+### Settings from the old extension that work again
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `filePerm` | not set | Permissions for every uploaded file, written like chmod: `644`, `"644"` or `"0644"`. Not set (or `false`): new files get the server's default, and a file that is replaced keeps the permissions it had (the temp-file upload no longer resets them, on SFTP). On FTP it uses `SITE CHMOD`; if the server refuses, you get one warning and uploads carry on |
+| `dirPerm` | not set | Permissions for every folder the extension creates on the server, e.g. `755`. Folders that already exist are not changed |
+| `sshConfigPath` | `~/.ssh/config` (when it exists) | OpenSSH config to read for SFTP. If `host` matches a `Host` entry there, its `HostName`, `Port`, `User`, `IdentityFile` (the first one that exists) and `ProxyJump` (as `hop`) are used for anything `sftp.json` doesn't set itself. `*`, `?` and `!` patterns work; the first value found wins, like OpenSSH. `Include` and `Match` lines are skipped (logged once) |
+
+`sshCustomParams` is still accepted but has no effect (it was for the old extension's OpenSSH mode); you get one warning in the output panel.
 
 ## Everyday commands
 
 All under **SFTP:** in the command palette (Ctrl+Shift+P) and on the Explorer right-click menu.
 
 - **Download Project** compares the whole server folder with yours and downloads what is new or changed there. Files you changed, and files that exist only on your side, are listed unticked and left alone.
-- **Compare Project** shows the same list without downloading.
+- **Compare Project** compares the same way without downloading, and puts the result in the **Compare** view in the SFTP side bar.
+- **Compare with Remote** (Explorer right-click on a folder, or on one or more files): compares just that folder or those files. Results go to the Compare view.
 - **Upload Project**, **Sync Local -> Remote**, **Sync Remote -> Local**, **Sync Both Directions**.
 - **Upload / Download** a file or folder, **Diff with Remote**.
 - **Upload Changed Files**: files changed in git and not yet committed.
 - **Set Profile**: switch between test and live.
+- **Upload to All Profiles**: right-click files, folders or the project folder (several at once is fine) to upload them to every profile of that `sftp.json`, one profile after another. Each profile uses its own `remotePath` and ignore rules; folders are compared and previewed as with **Upload**. LIVE profiles ask first, and "Cancel" skips just that profile. One message at the end gives each profile's uploaded / failed counts.
+- **Pause Transfers** / **Resume Transfers**: files already moving finish; the rest wait until you resume. Applies to every profile (the status bar shows them all together). The status bar shows `Paused · 48 of 126` and a Pause / Resume button next to the count while transfers run.
+- **Cancel Waiting Transfers**: drops the files not yet started; running ones finish.
 - **Show History**: every upload, download, delete and deploy, kept 90 days in `.vscode/sftp-history.jsonl`.
 - **Test Connection**: checks one step at a time and stops at the first problem, with what to try: address found, port open, server answers (and is the right kind), server identity, login, remote folder exists, can write, can rename, file fingerprints, server clock. Results are in the SFTP Sync Safe output panel. Login is tried only once, so a wrong password can't get your IP blocked.
 - **Change Saved Password**: pick the server and which password, type the new one twice. Saved passwords are never shown.
 - **Forget Saved Password**: the next connection asks again.
 - **Forget Server Identity**: pick a saved server key to remove; the next connection shows the key and asks again.
 
-The **SFTP** side bar has a Remote Explorer (server files open as normal editable tabs) and the History view.
+Runs of more than 5 files show a progress pop-up: `SFTP: Uploading to My site (test)`, `48 of 126 files · 8 at once · css/site.css`, a progress bar, and **Cancel** (drops the waiting files; running ones finish). VS Code's progress pop-ups can only have a Cancel button, so Pause / Resume are the status-bar button right beside the transfer count.
+
+The **SFTP** side bar has the Compare view, a Remote Explorer (server files open as normal editable tabs) and the History view.
+
+### Compare view
+
+The last compare stays here until you clear it. The header shows the server and how long ago it ran ("My site (test) · 2 min ago"). Files are grouped: New on server, Changed on server, Changed in both, Changed locally only, Only local, then how many files are the same.
+
+- Click a file to see the server copy next to yours (files on one side only just open).
+- Each file has buttons for what makes sense: download, upload, diff, delete. Files changed on both sides show only the diff button; download or upload them from the right-click menu (it asks first, because either replaces someone's change).
+- Group headers have buttons for the whole group (download all, upload all, delete all).
+- Select several files with Ctrl or Shift to act on them together.
+- Deletes always ask first and say how many files and on which side. Deletes are permanent. Uploads on a live profile also ask the live-site question; server deletes on a live profile ask a second time, naming the LIVE server.
+- After each action those files are compared again and move to where they now belong. **Compare Again** (refresh button) re-runs the same compare; **Clear** empties the view.
+
+### Remote Explorer
+
+In the Remote Explorer you can select several files and folders (Ctrl+click, Shift+click); the header shows how many.
+Right-click for:
+
+- **Open (editable)**: the server file in a tab; saving uploads it, with the overwrite check.
+- **Edit in Local**: download to your project copy and open that. **Diff with Local**: server copy beside yours.
+- **Download** / **Download Selected**: files are downloaded; a folder gets the Download Project list for that folder.
+- **Upload Here...** (on a folder): pick files or folders on your PC; they go into that server folder (a folder keeps
+  its name and what is inside it). Your upload ignore rules apply. If some files are already there, you are asked once
+  whether to replace them or skip them; a live profile asks first, as for any bulk upload.
+- **Compare with Local**: a file shows the diff; a folder shows the compare list without changing anything.
+- **New File / New Folder on Server**: they get `filePerm` / `dirPerm` when set.
+- **Delete on Server...** / **Delete Selected on Server...**: one question naming how many; a folder goes with
+  everything inside it, a link loses only the link. On a live profile with `liveGuard.bulk: "off"` it refuses.
+
+**SFTP: Reveal in Remote Explorer** (Explorer and editor tab right-click menus) opens the Remote Explorer at the server
+copy of a local file or folder.
+Saving a server file asks first if it changed on the server since you opened it, also for files outside `remotePath`;
+**Show diff** compares the server copy with the text you are saving. Symlinks show as the file or folder they point to,
+marked "link" (broken ones are marked "broken link" and can't be opened); deleting a link removes only the link.
 
 ## Git deploy
 
@@ -100,8 +151,10 @@ The **SFTP** side bar has a Remote Explorer (server files open as normal editabl
 ```
 npm install
 npm run typecheck
-npm test
+npm test             # unit + integration tests (local test servers only)
+npm run test:vscode  # the extension inside a real VS Code (downloads VS Code once into .vscode-test/)
 npm run package      # makes sftp-sync-safe-<version>.vsix
 ```
 
-See `docs/DESIGN.md` for how the parts fit.
+See `docs/DESIGN.md` for how the parts fit, and `docs/TESTING.md` for the test layers (and how to remove the
+dev-only test libraries).

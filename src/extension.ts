@@ -12,6 +12,7 @@ import { RecentWritesMap } from './core/RecentWritesMap';
 import { LiveGuard } from './core/LiveGuard';
 import { VscodeSecretStore } from './ui/VscodeSecretStore';
 import { VscodePrompter } from './ui/VscodePrompter';
+import { TestModePrompter } from './ui/TestModePrompter';
 import { GlobalStateHostKeyStore } from './ui/GlobalStateHostKeyStore';
 import { HostKeyCommands } from './ui/HostKeyCommands';
 import { OutputLogger } from './ui/OutputLogger';
@@ -36,9 +37,15 @@ import { GitCommands } from './ui/GitCommands';
 import { ProfileCommands } from './ui/ProfileCommands';
 import { QueueCommands } from './ui/QueueCommands';
 import { RemoteExplorerCommands } from './ui/RemoteExplorerCommands';
+import { RemoteSelectionCommands } from './ui/RemoteSelectionCommands';
 import { EditorTriggers } from './ui/EditorTriggers';
 import { ConfigErrorReporter } from './ui/ConfigErrorReporter';
 import { Commands } from './ui/Commands';
+import { TransferProgressPopup } from './ui/TransferProgressPopup';
+import { AllProfilesUpload } from './ui/AllProfilesUpload';
+import { CompareView } from './ui/CompareView';
+import { CompareCommands } from './ui/CompareCommands';
+import { ExplorerSelection } from './ui/ExplorerSelection';
 import { REMOTE_SCHEME } from './ui/remoteUri';
 
 /** Shut-down work for deactivate(). */
@@ -63,7 +70,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   // Editor services and config.
   const secretStore = new VscodeSecretStore(context.secrets);
-  const prompter = new VscodePrompter();
+  // Plain VscodePrompter except inside test/vscode runs (see TestModePrompter).
+  const prompter = TestModePrompter.wrap(new VscodePrompter(), context.extensionMode === vscode.ExtensionMode.Test);
   const secrets = new SecretResolver(secretStore, prompter);
   const source = new ConfigSource(new WorkspaceProfileMemory(context.workspaceState), logger);
   subs.push(source);
@@ -89,11 +97,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const statusBar = new StatusBar();
   const explorer = new RemoteExplorer(() => source.configs, (cfg) => connections.get(cfg), logger);
   const history = new HistoryView(() => stores.readAllHistory(source.configs), () => source.configs);
+  const compareView = new CompareView();
+  const compareTree = vscode.window.createTreeView('sftpSafe.compare', { treeDataProvider: compareView, canSelectMany: true });
+  compareView.attach(compareTree);
+  subs.push(compareView, compareTree);
   const fsProvider = new RemoteFileSystemProvider(registry, fetcher, logger, (cfg, dir) => explorer.refresh(cfg, dir));
   subs.push(
     statusBar,
     fsProvider,
-    vscode.window.registerTreeDataProvider('sftpSafe.remoteExplorer', explorer),
+    explorer.createView('sftpSafe.remoteExplorer'),
     vscode.window.registerTreeDataProvider('sftpSafe.history', history),
     vscode.workspace.registerFileSystemProvider(REMOTE_SCHEME, fsProvider, { isCaseSensitive: true }),
   );
@@ -103,13 +115,23 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     history.refresh();
   };
   registry.onProgress((_rt, p, queueId) => statusBar.showProgress(queueId, p));
+  subs.push(new TransferProgressPopup(registry));
   registry.onIdle((rt) => afterRun(rt.cfg));
 
   // Commands.
-  const project = new ProjectSync(registry, runner, preview, logger, afterRun);
+  const project = new ProjectSync(registry, runner, logger, afterRun);
   const transfers = new TransferCommands(picker, registry, project, fetcher, afterRun);
   const git = new GitCommands(picker, registry, runner, gitPath, logger, afterRun, (cfg, rel) => transfers.diffRel(cfg, rel));
   const profiles = new ProfileCommands(source, picker, secrets, new PasswordMigration(secretStore), context.workspaceState);
+  const compare = new CompareCommands({
+    selection: new ExplorerSelection(picker),
+    project,
+    transfers,
+    view: compareView,
+    guard,
+    approver: conflicts,
+    configs: () => source.configs,
+  });
   const commands = new Commands({
     picker,
     project,
@@ -117,10 +139,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     git,
     profiles,
     queue: new QueueCommands(registry),
-    remote: new RemoteExplorerCommands(explorer, registry, project, transfers),
+    remote: new RemoteExplorerCommands({ explorer, registry, project, transfers, picker, compare }),
+    remoteSelection: new RemoteSelectionCommands({ explorer, registry, project, transfers, guard, afterRun }),
     history,
     logger,
     diagnostics: new DiagnosticsCommands(picker, logger, connectOnce),
+    allProfiles: new AllProfilesUpload(picker, source, registry, project, transfers, guard, logger, afterRun),
+    compare,
     hostKeys: new HostKeyCommands(hostKeyStore, hostKeys, () => source.configs),
   });
   subs.push(...commands.register());

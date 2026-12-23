@@ -25,6 +25,8 @@ export interface FtpClientLike {
   remove(path: string): Promise<unknown>;
   removeDir(remoteDirPath: string): Promise<void>;
   rename(srcPath: string, destPath: string): Promise<unknown>;
+  /** Raw command (used for SITE CHMOD). */
+  send(command: string): Promise<unknown>;
   close(): void;
 }
 
@@ -57,6 +59,7 @@ export class FtpFs implements RemoteFs {
   readonly protocol = 'ftp' as const;
   private chain: Promise<unknown> = Promise.resolve();
   private closing = false;
+  private mdtmWorks = true;
 
   constructor(private readonly client: FtpClientLike, private readonly cfg: ResolvedConfig, private readonly logger: Logger) {}
 
@@ -104,6 +107,8 @@ export class FtpFs implements RemoteFs {
       if (code === 550 || code === 553 || code === 450) {
         return opError(op, where, /permission|denied|access|not allowed/i.test(msg) ? 'PERMISSION' : 'NOT_FOUND');
       }
+      // Some servers use other codes (451, 501) for a missing path; the reply text still says so.
+      if (code >= 400 && /no such file|not found|does not exist|ENOENT/i.test(msg)) return opError(op, where, 'NOT_FOUND');
       return opError(op, where, 'UNKNOWN', msg);
     }
     if (/time(d)? ?out/i.test(msg)) return opError(op, where, 'TIMEOUT');
@@ -127,10 +132,29 @@ export class FtpFs implements RemoteFs {
   }
 
   async list(dir: string): Promise<RemoteEntry[]> {
-    const items = await this.task('list', dir, () => this.client.list(dir));
-    return items
-      .filter((i) => i.name !== '.' && i.name !== '..')
-      .map((i) => ({ name: i.name, type: typeOf(i), size: i.size, mtime: i.modifiedAt ? i.modifiedAt.getTime() : 0 }));
+    const items = (await this.task('list', dir, () => this.client.list(dir))).filter((i) => i.name !== '.' && i.name !== '..');
+    const entries: RemoteEntry[] = [];
+    for (const i of items) {
+      const type = typeOf(i);
+      let mtime = i.modifiedAt ? i.modifiedAt.getTime() : 0;
+      // Plain LIST (servers without MLSD) carries no usable time, but stat() and the transfer records use MDTM.
+      // Read MDTM here too, so a listing and a stat of the same file agree and compares don't see false changes.
+      if (!i.modifiedAt && type === 'file') mtime = await this.fileTime(posix.join(dir, i.name));
+      entries.push({ name: i.name, type, size: i.size, mtime });
+    }
+    return entries;
+  }
+
+  /** MDTM in ms; 0 when the server can't tell (after the first "not supported", it isn't asked again). */
+  private async fileTime(p: string): Promise<number> {
+    if (!this.mdtmWorks) return 0;
+    try {
+      return (await this.task('stat', p, () => this.client.lastMod(p))).getTime();
+    } catch (err) {
+      if (err instanceof RemoteError && (err.code === 'CONNECT_FAILED' || err.code === 'TIMEOUT')) throw err;
+      if (err instanceof RemoteError && err.code === 'UNKNOWN') this.mdtmWorks = false;
+      return 0;
+    }
   }
 
   async stat(p: string): Promise<RemoteStat | undefined> {
@@ -139,7 +163,7 @@ export class FtpFs implements RemoteFs {
     // Fast path for files: SIZE + MDTM.
     try {
       const size = await this.task('stat', target, () => this.client.size(target));
-      const mtime = await this.task('stat', target, () => this.client.lastMod(target)).then((d) => d.getTime(), () => 0);
+      const mtime = await this.fileTime(target);
       return { type: 'file', size, mtime };
     } catch (err) {
       if (err instanceof RemoteError && (err.code === 'CONNECT_FAILED' || err.code === 'TIMEOUT')) throw err;
@@ -213,6 +237,12 @@ export class FtpFs implements RemoteFs {
 
   async writeText(p: string, text: string): Promise<void> {
     await this.task('writeText', p, () => this.client.uploadFrom(Readable.from([Buffer.from(text, 'utf8')]), p));
+  }
+
+  /** `SITE CHMOD <octal> <path>`; many servers support it, some refuse (the caller warns, never fails). */
+  async chmod(p: string, mode: number): Promise<void> {
+    const octal = mode.toString(8).padStart(3, '0');
+    await this.task('chmod', p, () => this.client.send(`SITE CHMOD ${octal} ${p}`));
   }
 
   /** FTP has no way to hash on the server. */

@@ -5,11 +5,15 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ConnectionManager, ManagedConnection } from '../../src/remote/ConnectionManager';
+import { Executor } from '../../src/core/Executor';
+import { RecentWritesMap } from '../../src/core/RecentWritesMap';
+import { isConnectionLoss } from '../../src/remote/errors';
 import { remoteFsFactory } from '../../src/remote/factory';
 import { SftpFs } from '../../src/remote/SftpFs';
 import { RemoteError, type ResolvedConfig } from '../../src/types';
 import { makeConfig } from '../helpers/config';
-import { MemoryLogger, ScriptedPrompter, trustAnyHostKey } from '../helpers/fakes';
+import { FixedConflicts, MemoryHistory, MemoryLogger, MemoryState, ScriptedPrompter, trustAnyHostKey } from '../helpers/fakes';
+import { FakeConnection } from '../helpers/MemoryRemoteFs';
 import { startSftpTestServer, type SftpTestServer } from './helpers/sftpTestServer';
 
 /** Stand-in for SecretResolver: plain values from the config. */
@@ -116,6 +120,47 @@ describe('SftpFs against a local test server', () => {
     await f.rename('/r/index.php', '/r/moved.php');
     expect(await f.readText('/r/moved.php')).toBe('new');
     await expect(f.rename('/r/none', '/r/other')).rejects.toBeInstanceOf(RemoteError);
+  });
+
+  it('chmod sets the mode (SETSTAT) and stat reports it', async () => {
+    const f = await connect();
+    await fs.mkdir(srv.local('/perm'), { recursive: true });
+    await f.writeText('/perm/a.txt', 'a');
+    const before = srv.stats.chmods;
+    await f.chmod('/perm/a.txt', 0o640);
+    expect(srv.stats.chmods).toBe(before + 1);
+    expect(srv.modeOf('/perm/a.txt')).toBe(0o640);
+    expect((await f.stat('/perm/a.txt'))?.mode).toBe(0o640);
+    await expect(f.chmod('/perm/missing.txt', 0o644)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('Executor over SFTP: filePerm on uploads, dirPerm on new folders, mode kept on atomic replace', async () => {
+    const f = await connect();
+    const localRoot = await fs.mkdtemp(path.join(tmp, 'perm-root-'));
+    await fs.mkdir(path.join(localRoot, 'new', 'sub'), { recursive: true });
+    await fs.writeFile(path.join(localRoot, 'new', 'sub', 'x.php'), 'x');
+    await fs.writeFile(path.join(localRoot, 'keep.php'), 'new');
+    await fs.mkdir(srv.local('/permsite'), { recursive: true });
+    await f.writeText('/permsite/keep.php', 'old');
+    await f.chmod('/permsite/keep.php', 0o600);
+
+    const exec = (over: Partial<ResolvedConfig>) => new Executor({
+      cfg: cfgFor({ localRoot, remotePath: '/permsite', ...over }), profileKey: 'p', conn: new FakeConnection(f),
+      state: new MemoryState(), history: new MemoryHistory(), recent: new RecentWritesMap(), conflicts: new FixedConflicts('overwrite'),
+      logger: new MemoryLogger(),
+    });
+
+    expect(await exec({}).run({ kind: 'upload', rel: 'keep.php', source: 'command' })).toBe('ok');
+    expect(await fs.readFile(srv.local('/permsite/keep.php'), 'utf8')).toBe('new');
+    expect(srv.modeOf('/permsite/keep.php')).toBe(0o600);
+
+    const withPerms = exec({ filePerm: 0o640, dirPerm: 0o750 });
+    expect(await withPerms.run({ kind: 'upload', rel: 'new/sub/x.php', source: 'command' })).toBe('ok');
+    expect(srv.modeOf('/permsite/new/sub/x.php')).toBe(0o640);
+    expect(srv.modeOf('/permsite/new')).toBe(0o750);
+    expect(srv.modeOf('/permsite/new/sub')).toBe(0o750);
+    expect(await withPerms.run({ kind: 'upload', rel: 'keep.php', source: 'command' })).toBe('ok');
+    expect(srv.modeOf('/permsite/keep.php')).toBe(0o640);
   });
 
   it('rename uses posix-rename@openssh.com when the server offers it', async () => {
@@ -234,6 +279,24 @@ describe('SftpFs against a local test server', () => {
     expect(err).toBeInstanceOf(RemoteError);
     expect(err.code).toBe('CONNECT_FAILED');
     expect(err.message).toContain('connection refused');
+  });
+
+  it('no SSH answer within connectTimeout (handshake timeout) -> TIMEOUT, so the manager retries it', async () => {
+    // Accepts the TCP connection and never says a word: ssh2 fails with "Timed out while waiting for handshake".
+    const sockets = new Set<net.Socket>();
+    const silent = net.createServer((s) => { sockets.add(s); s.on('error', () => undefined); });
+    await new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve));
+    try {
+      const port = (silent.address() as net.AddressInfo).port;
+      const err = await connect({ port, connectTimeout: 500 }).catch((e) => e);
+      expect(err).toBeInstanceOf(RemoteError);
+      expect(err.code).toBe('TIMEOUT');
+      expect(err.message).not.toContain('handshake failed');
+      expect(isConnectionLoss(err)).toBe(true);
+    } finally {
+      for (const s of sockets) s.destroy();
+      await new Promise<void>((resolve) => silent.close(() => resolve()));
+    }
   });
 
   it('connects through a hop (forwardOut chain)', async () => {

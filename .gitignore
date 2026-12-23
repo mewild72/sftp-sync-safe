@@ -3,6 +3,7 @@ dist/
 out/
 *.vsix
 coverage/
+.vscode-test/
 .vscode/sftp.json
 .vscode/sftp-state.json
 .vscode/sftp-history.jsonl

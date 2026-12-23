@@ -179,6 +179,20 @@ describe('Executor upload', () => {
     expect(remote.get('/srv/site/a.txt')).toBe('abc');
   });
 
+  it('tells the resolver which file is being uploaded (editor content, not the working copy)', async () => {
+    await writeLocal('a.txt', 'abc');
+    const edited = path.join(root, 'edited.tmp');
+    await fs.writeFile(edited, 'unsaved editor text');
+    let alt: string | undefined;
+    const ex = make({}, async () => alt);
+    await ex.run({ kind: 'upload', rel: 'a.txt', source: 'save' });
+    expect(conflicts.contexts).toEqual([]);
+    remote.put('/srv/site/a.txt', 'server edit', 1);
+    alt = edited;
+    expect(await ex.run({ kind: 'upload', rel: 'a.txt', source: 'editor' })).toBe('skipped');
+    expect(conflicts.contexts).toEqual([{ localFile: edited }]);
+  });
+
   it('does not ask when checkBeforeOverwrite is off', async () => {
     await writeLocal('a.txt', 'abc');
     const ex = make({ checkBeforeOverwrite: false });
