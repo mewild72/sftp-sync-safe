@@ -8,6 +8,7 @@ import type { RemoteExplorerCommands } from './RemoteExplorerCommands';
 import type { ConfigPicker } from './ConfigPicker';
 import type { OutputLogger } from './OutputLogger';
 import type { HistoryView } from './HistoryView';
+import type { DiagnosticsCommands } from './DiagnosticsCommands';
 import { errorText } from './scanScope';
 
 export interface CommandHandlers {
@@ -20,6 +21,7 @@ export interface CommandHandlers {
   remote: RemoteExplorerCommands;
   history: HistoryView;
   logger: OutputLogger;
+  diagnostics: DiagnosticsCommands;
 }
 
 type Handler = (...args: any[]) => unknown;
@@ -56,6 +58,7 @@ export class Commands {
       checkDrift: () => h.git.checkDrift(),
       forgetPassword: () => h.profiles.forgetPassword(),
       changePassword: () => h.profiles.changePassword(),
+      testConnection: (uri?: vscode.Uri) => h.diagnostics.testConnection(uri),
       migrateSecrets: () => h.profiles.migrateSecrets(),
       showQueue: () => h.queue.showQueue(),
       cancelQueue: () => h.queue.cancelQueue(),
