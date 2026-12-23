@@ -16,8 +16,8 @@ describe('planUtils', () => {
     expect(finalizePlan(cfg, plan([act(), act({ rel: 'b' })]), true).needsConfirm).toBe(false);
     expect(finalizePlan(cfg, plan([]), true).needsConfirm).toBe(false);
   });
-  it('any delete needs confirm, even unticked', () => {
-    expect(finalizePlan(cfg, plan([act({ kind: 'deleteLocal', checked: false })]), true).needsConfirm).toBe(true);
+  it('a ticked delete needs confirm; an unticked one changes nothing', () => {
+    expect(finalizePlan(cfg, plan([act({ kind: 'deleteLocal', checked: false })]), true).needsConfirm).toBe(false);
     expect(finalizePlan(cfg, plan([act({ kind: 'deleteRemote' })]), false).needsConfirm).toBe(true);
   });
   it('any conflict needs confirm', () => {

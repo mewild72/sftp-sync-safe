@@ -107,9 +107,16 @@ export class Planner {
   }
 
   /** Delete actions exist only with syncOption.delete; ticked for sync runs, listed unticked for projects. */
+  /**
+   * Sync: deletes only with syncOption.delete, ticked. Project download/upload: files missing on the other side are
+   * always listed as an unticked delete, so the user sees them and can choose; nothing is deleted unless ticked.
+   * Both directions never delete (we can't tell which side removed the file).
+   */
   private deleteWanted(mode: Mode): { wanted: boolean; checked: boolean } {
-    const wanted = mode.direction !== 'both' && !!this.cfg.syncOption?.delete;
-    return { wanted, checked: wanted && mode.sync };
+    if (mode.direction === 'both') return { wanted: false, checked: false };
+    if (!mode.sync) return { wanted: true, checked: false };
+    const wanted = !!this.cfg.syncOption?.delete;
+    return { wanted, checked: wanted };
   }
 
   private remoteOnlyDir(mode: Mode, rel: string, empty: boolean): PlanAction | undefined {

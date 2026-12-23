@@ -3,7 +3,7 @@ import * as path from 'node:path';
 
 export default defineConfig({
   resolve: {
-    alias: { vscode: path.resolve(__dirname, 'test/helpers/vscode.ts') },
+    alias: { vscode: path.resolve(import.meta.dirname, 'test/helpers/vscode.ts') },
   },
   test: {
     include: ['test/**/*.test.ts'],

@@ -12,12 +12,12 @@ function isDelete(a: PlanAction): boolean {
 
 /**
  * Decides whether a plan must be previewed before it runs:
- * any delete, any conflict, more checked actions than previewThreshold, or a bulk run on a live profile.
+ * any ticked delete, any conflict, more checked actions than previewThreshold, or a bulk run on a live profile.
  */
 export function finalizePlan(cfg: Pick<ResolvedConfig, 'previewThreshold' | 'live'>, plan: Omit<Plan, 'needsConfirm'>, bulk: boolean): Plan {
   const checked = plan.actions.filter((a) => a.checked);
   const needsConfirm =
-    plan.actions.some(isDelete) ||
+    checked.some(isDelete) ||
     plan.actions.some((a) => a.category === 'changedInBoth') ||
     checked.length > cfg.previewThreshold ||
     (cfg.live && bulk && checked.length > 0);

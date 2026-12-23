@@ -52,6 +52,11 @@ function summary(plan: Plan): Record<string, string> {
   return Object.fromEntries(plan.actions.map((a) => [a.rel, `${a.kind}:${a.checked ? 'on' : 'off'}`]));
 }
 
+/** Sync without syncOption.delete lists no deletes; project runs list them unticked. */
+function withoutDeletes(s: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(s).filter(([, v]) => !v.startsWith('delete')));
+}
+
 const EXPECTED_COUNTS = { same: 1, changedOnServer: 2, changedLocally: 2, changedInBoth: 1, newOnServer: 2, onlyLocal: 2 };
 
 describe('Planner.planDownloadProject', () => {
@@ -67,6 +72,11 @@ describe('Planner.planDownloadProject', () => {
       'new.txt': 'download:on',
       'css/a.css': 'download:on',
       'rdir/': 'mkdirLocal:on',
+      // Local-only files and folders are listed, never ticked.
+      'only.txt': 'deleteLocal:off',
+      'old/x.txt': 'deleteLocal:off',
+      'old/': 'deleteLocal:off',
+      'ldir/': 'deleteLocal:off',
     });
     expect(plan.counts).toEqual(EXPECTED_COUNTS);
     expect(plan.direction).toBe('download');
@@ -161,6 +171,11 @@ describe('Planner.planUploadProject', () => {
       'only.txt': 'upload:on',
       'old/x.txt': 'upload:on',
       'ldir/': 'mkdirRemote:on',
+      // Server-only files and folders are listed, never ticked.
+      'new.txt': 'deleteRemote:off',
+      'css/a.css': 'deleteRemote:off',
+      'css/': 'deleteRemote:off',
+      'rdir/': 'deleteRemote:off',
     });
     expect(plan.counts).toEqual(EXPECTED_COUNTS);
     expect(plan.title).toBe('Upload project');
@@ -186,7 +201,7 @@ describe('Planner.planSync download', () => {
 
   it('no options: same as project download', async () => {
     const plan = await run({});
-    expect(summary(plan)).toEqual(summary(await planner().p.planDownloadProject(fixture().local, fixture().remote)));
+    expect(summary(plan)).toEqual(withoutDeletes(summary(await planner().p.planDownloadProject(fixture().local, fixture().remote))));
     expect(plan.title).toBe('Sync server to local');
   });
 
@@ -243,7 +258,7 @@ describe('Planner.planSync upload', () => {
 
   it('no options: same as project upload', async () => {
     const plan = await run({});
-    expect(summary(plan)).toEqual(summary(await planner().p.planUploadProject(fixture().local, fixture().remote)));
+    expect(summary(plan)).toEqual(withoutDeletes(summary(await planner().p.planUploadProject(fixture().local, fixture().remote))));
     expect(plan.title).toBe('Sync local to server');
   });
 
