@@ -186,7 +186,8 @@ export class CompareCommands {
   /** Delete / overwrite questions, then the live guard for server changes. False = stop. */
   private async confirm(cfg: ResolvedConfig, action: Exclude<CompareAction, 'diff'>, entries: CompareEntry[]): Promise<boolean> {
     if (action === 'deleteRemote' || action === 'deleteLocal') {
-      const button = action === 'deleteRemote' && cfg.live ? 'Delete from LIVE' : 'Delete';
+      // Plain "Delete" here: on a live server the live guard asks next, naming LIVE.
+      const button = 'Delete';
       const answer = await vscode.window.showWarningMessage(deleteQuestion(action, entries.length, profileLabel(cfg)), { modal: true }, button);
       if (answer !== button) return false;
     } else {
