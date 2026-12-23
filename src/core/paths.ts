@@ -6,7 +6,9 @@ const posix = path.posix;
 /** Joins remote path parts into one normalised POSIX path. */
 export function joinRemote(...parts: string[]): string {
   const joined = posix.join(...parts.map((p) => p.replace(/\\/g, '/')));
-  return joined === '' ? '/' : joined;
+  if (joined === '' || joined === '.' || joined === './') return '/';
+  // No trailing slash except for the root itself.
+  return joined.length > 1 && joined.endsWith('/') ? joined.slice(0, -1) : joined;
 }
 
 /** Normalises a relative path: POSIX separators, no leading "./" or "/". */
@@ -39,7 +41,8 @@ export function relFromLocal(cfg: Pick<ResolvedConfig, 'localRoot'>, abs: string
   const b = caseless ? target.toLowerCase() : target;
   if (b === a) return '';
   const rel = path.relative(a, b);
-  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return undefined;
+  // '..foo' is a valid name inside the root; only '..' as a whole segment leaves it.
+  if (rel === '' || rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) return undefined;
   // Take the original-case tail from the target.
   const tail = target.slice(target.length - rel.length);
   return tail.split(path.sep).join('/');
