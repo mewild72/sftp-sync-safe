@@ -21,7 +21,7 @@ describe('validateAndResolve defaults', () => {
       remotePath: '/', uploadOnSave: false, downloadOnOpen: false, ignore: ['.vscode', '.git', '.DS_Store'],
       uploadIgnore: [], downloadIgnore: [], watcher: undefined,
       syncOption: { delete: false, skipCreate: false, ignoreExisting: false, update: false },
-      concurrency: 4, idleTimeout: 600, live: false,
+      concurrency: 8, idleTimeout: 600, live: false,
       liveGuard: { uploadOnSave: 'allow', watcher: 'allow', bulk: 'ask' },
       checkBeforeOverwrite: true, atomicUpload: true, previewThreshold: 20, remoteHash: 'auto',
       deploy: { allowedBranches: ['master'], allowDelete: false, markerPath: undefined }, unknownKeys: [],

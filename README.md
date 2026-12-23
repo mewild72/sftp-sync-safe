@@ -52,7 +52,8 @@ If your file still holds a plain password, the extension offers to move it into 
 | `live` | `false` | Marks a profile as the live site |
 | `liveGuard` | `{ uploadOnSave: "allow", watcher: "allow", bulk: "ask" }` | `allow`, `ask` or `off` per trigger, on live profiles |
 | `checkBeforeOverwrite` | `true` | Overwrite check before each upload |
-| `atomicUpload` | `true` | Upload to a temp name, then rename |
+| `atomicUpload` | `true` | Upload to a temp name, then rename. New files go straight on (nothing old to protect), which is faster |
+| `concurrency` | `8` SFTP, `2` FTP | Files moved at once. SFTP uses one connection for all of them; FTP needs one connection each |
 | `previewThreshold` | `20` | Show the list first when more files than this would change |
 | `remoteHash` | `"auto"` | Ask the server for file fingerprints (`sha256sum` over SSH) when possible; `"off"` uses size and time only |
 | `deploy.allowedBranches` | `["master"]` | Branches that may be deployed to a live profile |

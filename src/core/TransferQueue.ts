@@ -99,6 +99,8 @@ export class TransferQueue {
       const existing = this.waiting.find((e) => keyOf(e.job) === key);
       if (existing) {
         existing.batches.push(batch);
+        // Keep "not on the server" only when every request for this file says so.
+        if (existing.job.remoteMissing && !job.remoteMissing) existing.job = { ...existing.job, remoteMissing: undefined };
         existing.opts = { force: existing.opts.force || opts.force, commit: opts.commit ?? existing.opts.commit };
       } else {
         this.waiting.push({ job, opts: { ...opts }, batches: [batch], priority: priorityOf(job) });
@@ -112,7 +114,15 @@ export class TransferQueue {
 
   /** Runs the ticked actions of a plan. */
   runPlan(plan: Plan, source: JobSource, opts?: QueueOptions): Promise<QueueSummary> {
-    const jobs = plan.actions.filter((a) => a.checked).map((a) => ({ kind: a.kind, rel: a.rel, source }));
+    const jobs: TransferJob[] = plan.actions
+      .filter((a) => a.checked)
+      .map((a) => ({
+        kind: a.kind,
+        rel: a.rel,
+        source,
+        // A file the scan found only locally isn't on the server: it can be uploaded without a temp file.
+        ...(a.kind === 'upload' && a.category === 'onlyLocal' ? { remoteMissing: true } : {}),
+      }));
     return this.add(jobs, opts);
   }
 

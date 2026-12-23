@@ -292,7 +292,7 @@
         "concurrency": {
           "type": "integer",
           "minimum": 1,
-          "description": "Transfers at once. Default 4 for sftp, 2 for ftp."
+          "description": "Files moved at once. Default 8 for sftp (all over one connection), 2 for ftp (one connection each). Lower it if the server reports errors on big runs."
         },
         "idleTimeout": {
           "type": "integer",
@@ -709,7 +709,7 @@
         "concurrency": {
           "type": "integer",
           "minimum": 1,
-          "description": "Transfers at once. Default 4 for sftp, 2 for ftp."
+          "description": "Files moved at once. Default 8 for sftp (all over one connection), 2 for ftp (one connection each). Lower it if the server reports errors on big runs."
         },
         "idleTimeout": {
           "type": "integer",
