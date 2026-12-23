@@ -116,6 +116,11 @@ class FakeFtpClient implements FtpClientLike {
   send(command: string) {
     return this.op(async () => {
       this.sent.push(command);
+      const cwd = /^CWD (.+)$/.exec(command);
+      if (cwd) {
+        if ((await this.server.stat(cwd[1]))?.type === 'dir') return { code: 250, message: 'CWD successful' };
+        throw ftpErr(550, `${cwd[1]}: not a directory`);
+      }
       const m = /^SITE CHMOD ([0-7]+) (.+)$/.exec(command);
       if (!m || !this.siteChmod) throw ftpErr(500, "'SITE CHMOD': command not understood");
       await this.server.chmod(m[2], parseInt(m[1], 8));
@@ -291,7 +296,7 @@ describe('FtpFs', () => {
       state: new MemoryState(), history: new MemoryHistory(), recent: new RecentWritesMap(), conflicts: new FixedConflicts(), logger,
     });
     expect(await ex.run({ kind: 'upload', rel: 'a.txt', source: 'command', remoteMissing: true })).toBe('ok');
-    expect(client.sent).toEqual(['SITE CHMOD 644 /srv/site/a.txt']);
+    expect(client.sent.filter((c) => c.startsWith('SITE'))).toEqual(['SITE CHMOD 644 /srv/site/a.txt']);
     client.siteChmod = false;
     expect(await ex.run({ kind: 'upload', rel: 'b.txt', source: 'command', remoteMissing: true })).toBe('ok');
     expect(client.server.get('/srv/site/b.txt')).toBe('b');
@@ -302,5 +307,21 @@ describe('FtpFs', () => {
     const { f } = await connect();
     await f.close();
     await expect(f.list('/')).rejects.toMatchObject({ code: 'CONNECT_FAILED' });
+  });
+});
+
+describe('FtpFs.stat on servers that answer SIZE for folders', () => {
+  it('still reports a folder as a folder', async () => {
+    const server = new MemoryRemoteFs();
+    server.put('/site/sub/x.txt', 'x');
+    const client = new FakeFtpClient(server);
+    const realSize = client.size.bind(client);
+    // Like ftp-srv on Linux: SIZE on a folder returns 4096 instead of an error.
+    client.size = async (p: string) => ((await server.stat(p))?.type === 'dir' ? 4096 : realSize(p));
+    const cfg = makeConfig({ protocol: 'ftp', port: 21, password: 'secret:x' });
+    const f = await FtpFs.connect(cfg, secrets('pw'), new ScriptedPrompter(), new MemoryLogger(), () => client);
+    expect(await f.stat('/site/sub')).toMatchObject({ type: 'dir' });
+    expect(await f.stat('/site/sub/x.txt')).toMatchObject({ type: 'file', size: 1 });
+    expect(await f.stat('/site/nope')).toBeUndefined();
   });
 });
