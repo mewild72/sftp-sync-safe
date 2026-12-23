@@ -281,14 +281,21 @@ export class Executor {
   private async deleteRemote(rel: string): Promise<Outcome> {
     const remote = stripSlash(toRemote(this.cfg, rel));
     if (remote === stripSlash(toRemote(this.cfg, ''))) throw new JobError('refusing to delete the remote root', remote);
-    await this.deps.conn.run(async (fs) => {
+    // A folder is only removed when empty: it may still hold files the ignore rules hid from the plan.
+    const notEmpty = await this.deps.conn.run(async (fs) => {
       try {
-        if (isDirRel(rel)) await fs.removeDir(remote);
-        else await fs.remove(remote);
+        if (isDirRel(rel)) {
+          if ((await fs.list(remote)).length > 0) return true;
+          await fs.removeDir(remote);
+        } else {
+          await fs.remove(remote);
+        }
       } catch (err) {
         if (!isMissing(err)) throw err;
       }
+      return false;
     });
+    if (notEmpty) return { result: 'skipped', message: `Folder kept on the server, it still has files: ${remote}` };
     this.forget(rel);
     return { result: 'ok' };
   }
@@ -297,9 +304,22 @@ export class Executor {
     const target = toLocal(this.cfg, rel);
     if (normalizeRel(rel) === '') throw new JobError('refusing to delete the local root', target);
     this.deps.recent.mark(target);
-    await fsp.rm(target, { recursive: isDirRel(rel), force: true }).catch((e) => {
-      throw new JobError(plainReason(e), target);
-    });
+    if (isDirRel(rel)) {
+      // Only an empty folder: it may still hold ignored files.
+      try {
+        await fsp.rmdir(target);
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        if (code === 'ENOTEMPTY' || code === 'EEXIST') {
+          return { result: 'skipped', message: `Folder kept, it still has files: ${target}` };
+        }
+        if (code !== 'ENOENT') throw new JobError(plainReason(e), target);
+      }
+    } else {
+      await fsp.rm(target, { force: true }).catch((e) => {
+        throw new JobError(plainReason(e), target);
+      });
+    }
     this.forget(rel);
     return { result: 'ok' };
   }

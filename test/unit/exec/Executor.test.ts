@@ -277,11 +277,14 @@ describe('Executor deletes and folders', () => {
     expect(await make().run({ kind: 'deleteRemote', rel: 'none.txt', source: 'sync' })).toBe('ok');
   });
 
-  it('deleteRemote of a folder removes it recursively', async () => {
+  it('deleteRemote of a folder removes it only when empty', async () => {
     remote.put('/srv/site/old/a.txt', 'a');
-    expect(await make().run({ kind: 'deleteRemote', rel: 'old/', source: 'sync' })).toBe('ok');
+    const ex = make();
+    expect(await ex.run({ kind: 'deleteRemote', rel: 'old/', source: 'sync' })).toBe('skipped');
+    expect(remote.get('/srv/site/old/a.txt')).toBe('a');
+    await remote.remove('/srv/site/old/a.txt');
+    expect(await ex.run({ kind: 'deleteRemote', rel: 'old/', source: 'sync' })).toBe('ok');
     expect(remote.nodes.has('/srv/site/old')).toBe(false);
-    expect(remote.calls).toContain('removeDir /srv/site/old');
   });
 
   it('refuses to delete the remote root', async () => {
@@ -301,6 +304,8 @@ describe('Executor deletes and folders', () => {
   it('deleteLocal of a folder and of a missing file', async () => {
     await writeLocal('d/x.txt', 'x');
     const ex = make();
+    expect(await ex.run({ kind: 'deleteLocal', rel: 'd/', source: 'sync' })).toBe('skipped');
+    await fs.rm(path.join(root, 'd', 'x.txt'));
     expect(await ex.run({ kind: 'deleteLocal', rel: 'd/', source: 'sync' })).toBe('ok');
     await expect(fs.stat(path.join(root, 'd'))).rejects.toThrow();
     expect(await ex.run({ kind: 'deleteLocal', rel: 'missing.txt', source: 'sync' })).toBe('ok');
