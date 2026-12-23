@@ -73,3 +73,44 @@ describe('SecretResolver', () => {
     expect(await r.password(cfg)).toBe('new');
   });
 });
+
+describe('SecretResolver slots and change', () => {
+  it('lists the saved secrets a config reads, including hops and passphrase:true', () => {
+    const cfg = makeConfig({
+      name: 'site',
+      profile: 'live',
+      password: 'secret:site-pw',
+      passphrase: true,
+      hop: [{ host: 'jump1', password: 'secret:jump-pw' }, { host: 'jump2', password: 'plain' }],
+    });
+    expect(SecretResolver.slots(cfg)).toEqual([
+      { name: 'site-pw', label: 'Password' },
+      { name: 'sftp:site:live:passphrase', label: 'Key passphrase' },
+      { name: 'jump-pw', label: 'Password of jump host 1 (jump1)' },
+    ]);
+  });
+
+  it('a plain or missing password is not a saved secret', () => {
+    expect(SecretResolver.slots(makeConfig({ password: 'plain' }))).toEqual([]);
+    expect(SecretResolver.slots(makeConfig({ password: undefined }))).toEqual([]);
+  });
+
+  it('change replaces the stored value and the next connection uses it', async () => {
+    const store = new MemorySecrets();
+    await store.set('site-pw', 'old');
+    const r = new SecretResolver(store, new ScriptedPrompter());
+    const cfg = makeConfig({ password: 'secret:site-pw' });
+    expect(await r.password(cfg)).toBe('old');
+    await r.change('site-pw', 'new');
+    expect(await r.password(cfg)).toBe('new');
+  });
+
+  it('change also replaces a value only kept for this session', async () => {
+    const store = new MemorySecrets();
+    const r = new SecretResolver(store, new ScriptedPrompter(['typed'], ['Not now']));
+    const cfg = makeConfig({ password: 'secret:x' });
+    expect(await r.password(cfg)).toBe('typed');
+    await r.change('x', 'new');
+    expect(await r.password(cfg)).toBe('new');
+  });
+});

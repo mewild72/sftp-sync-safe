@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import type { ResolvedConfig } from '../types';
 import { configTemplate } from '../config/template';
-import type { SecretResolver } from '../config/SecretResolver';
+import { SecretResolver } from '../config/SecretResolver';
 import type { PasswordMigration } from '../config/PasswordMigration';
 import type { ConfigSource } from './ConfigSource';
 import type { ConfigPicker } from './ConfigPicker';
@@ -92,6 +92,38 @@ export class ProfileCommands {
     if (!cfg) return;
     await this.secrets.forget(cfg);
     void vscode.window.showInformationMessage(`Saved password and passphrase for ${profileLabel(cfg)} forgotten. You'll be asked next time.`);
+  }
+
+  /** Command: replace one saved password or passphrase. The value is typed twice and never shown. */
+  async changePassword(): Promise<void> {
+    const cfg = await this.picker.pick(undefined, 'Change a saved password of which server?');
+    if (!cfg) return;
+    const slots = SecretResolver.slots(cfg);
+    if (slots.length === 0) {
+      void vscode.window.showInformationMessage(
+        `${profileLabel(cfg)} has no saved passwords: its sftp.json has no "secret:" values. Run "SFTP: Move Passwords to Secure Storage" first.`,
+      );
+      return;
+    }
+    const slot =
+      slots.length === 1
+        ? slots[0]
+        : (await vscode.window.showQuickPick(
+            slots.map((s) => ({ label: s.label, description: s.name, slot: s })),
+            { placeHolder: `Which one for ${profileLabel(cfg)}?` },
+          ))?.slot;
+    if (!slot) return;
+    const what = slot.label.toLowerCase();
+    const first = await vscode.window.showInputBox({ title: `SFTP: ${profileLabel(cfg)}`, prompt: `New ${what}`, password: true, ignoreFocusOut: true });
+    if (!first) return;
+    const again = await vscode.window.showInputBox({ title: `SFTP: ${profileLabel(cfg)}`, prompt: `Type the new ${what} again`, password: true, ignoreFocusOut: true });
+    if (again === undefined) return;
+    if (again !== first) {
+      void vscode.window.showWarningMessage('The two entries are different. Nothing was changed.');
+      return;
+    }
+    await this.secrets.change(slot.name, first);
+    void vscode.window.showInformationMessage(`${slot.label} for ${profileLabel(cfg)} changed. The next connection uses it.`);
   }
 
   /** Command: move plain passwords of every sftp.json into secure storage. */

@@ -2,7 +2,7 @@
   "name": "sftp-sync-safe",
   "displayName": "SFTP Sync Safe",
   "description": "SFTP/FTP upload, download, sync and git deploy with previews, overwrite checks and a live-site guard.",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "publisher": "local",
   "license": "MIT",
   "private": true,
@@ -127,6 +127,11 @@
       {
         "command": "sftpSafe.forgetPassword",
         "title": "Forget Saved Password",
+        "category": "SFTP"
+      },
+      {
+        "command": "sftpSafe.changePassword",
+        "title": "Change Saved Password",
         "category": "SFTP"
       },
       {

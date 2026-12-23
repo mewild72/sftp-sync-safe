@@ -6,6 +6,12 @@ const NOT_NOW = 'Not now';
 
 type Kind = 'password' | 'passphrase';
 
+/** One saved secret a config uses: its storage name and a plain label for menus. */
+export interface SecretSlot {
+  name: string;
+  label: string;
+}
+
 /**
  * Turns password / passphrase settings into values: plain text as is, "secret:<name>" from the
  * secret store, true (passphrase) by asking. Values asked for are kept for this session only,
@@ -35,16 +41,41 @@ export class SecretResolver {
     return this.resolve(cfg, 'passphrase', typeof v === 'string' ? v : undefined);
   }
 
+  /**
+   * The saved secrets this config reads: "secret:<name>" values (password, passphrase, hop passwords)
+   * and the passphrase asked for when passphrase is true.
+   */
+  static slots(cfg: ResolvedConfig): SecretSlot[] {
+    const out = new Map<string, string>();
+    const add = (value: unknown, label: string) => {
+      const n = SecretResolver.referencedName(value);
+      if (n && !out.has(n)) out.set(n, label);
+    };
+    add(cfg.password, 'Password');
+    if (cfg.passphrase === true) out.set(SecretResolver.secretName(cfg, 'passphrase'), 'Key passphrase');
+    else add(cfg.passphrase, 'Key passphrase');
+    const hops = cfg.hop === undefined ? [] : Array.isArray(cfg.hop) ? cfg.hop : [cfg.hop];
+    hops.forEach((h, i) => {
+      const where = hops.length > 1 ? `jump host ${i + 1} (${h.host})` : `jump host (${h.host})`;
+      add(h.password, `Password of ${where}`);
+      add(h.passphrase, `Key passphrase of ${where}`);
+    });
+    return [...out].map(([name, label]) => ({ name, label }));
+  }
+
+  /** Replaces a saved secret. The next connection uses the new value. */
+  async change(name: string, value: string): Promise<void> {
+    this.session.delete(name);
+    await this.store.set(name, value);
+  }
+
   /** Deletes every stored value this config may use, so the next connect asks again. */
   async forget(cfg: ResolvedConfig): Promise<void> {
     const names = new Set<string>([
       SecretResolver.secretName(cfg, 'password'),
       SecretResolver.secretName(cfg, 'passphrase'),
+      ...SecretResolver.slots(cfg).map((s) => s.name),
     ]);
-    for (const v of [cfg.password, cfg.passphrase]) {
-      const n = SecretResolver.referencedName(v);
-      if (n) names.add(n);
-    }
     for (const n of names) {
       this.session.delete(n);
       await this.store.delete(n);

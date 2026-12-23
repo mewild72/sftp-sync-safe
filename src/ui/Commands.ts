@@ -55,6 +55,7 @@ export class Commands {
       whatsLive: () => h.git.whatsLive(),
       checkDrift: () => h.git.checkDrift(),
       forgetPassword: () => h.profiles.forgetPassword(),
+      changePassword: () => h.profiles.changePassword(),
       migrateSecrets: () => h.profiles.migrateSecrets(),
       showQueue: () => h.queue.showQueue(),
       cancelQueue: () => h.queue.cancelQueue(),

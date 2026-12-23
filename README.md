@@ -2,7 +2,7 @@
 
 Upload, download, sync and git-deploy a website over SFTP, FTP or FTPS from VS Code, with the safety a live site needs:
 
-- **No passwords in project files.** `"password": "secret:my-site"` reads it from Windows Credential Manager (VS Code secret storage).
+- **No passwords in project files.** `"password": "secret:my-site"` reads it from VS Code's secret storage, encrypted with Windows' own protection for your login. It is not shown in Windows Credential Manager.
 - **No silent overwrites.** Before an upload, the server copy is checked. If it changed since you last downloaded it, you choose: overwrite, show diff, or cancel.
 - **Download Project fetches only what differs.** It compares every file and downloads only what is new or changed on the server. Your local edits are never overwritten without asking.
 - **Preview before anything risky.** Deletes, conflicts, big runs and bulk uploads to a live site show a list with tick boxes first.
@@ -27,7 +27,7 @@ Run **SFTP: Config** to create `.vscode/sftp.json`:
   "protocol": "sftp",
   "host": "example.com",
   "username": "deploy",
-  "password": "secret:my-site",          // asked once, kept in Windows Credential Manager
+  "password": "secret:my-site",          // asked once, kept in VS Code's secret storage
   "uploadOnSave": true,
   "profiles": {
     "test": { "remotePath": "/home/site/test.example.com" },
@@ -73,7 +73,8 @@ All under **SFTP:** in the command palette (Ctrl+Shift+P) and on the Explorer ri
 - **Upload Changed Files**: files changed in git and not yet committed.
 - **Set Profile**: switch between test and live.
 - **Show History**: every upload, download, delete and deploy, kept 90 days in `.vscode/sftp-history.jsonl`.
-- **Forget Saved Password**.
+- **Change Saved Password**: pick the server and which password, type the new one twice. Saved passwords are never shown.
+- **Forget Saved Password**: the next connection asks again.
 
 The **SFTP** side bar has a Remote Explorer (server files open as normal editable tabs) and the History view.
 
