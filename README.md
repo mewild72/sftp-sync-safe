@@ -1,3 +1,5 @@
+<img src="media/icon.png" width="96" alt="SFTP Sync Safe logo: a blue shield with up and down arrows">
+
 # SFTP Sync Safe
 
 Upload, download, sync and git-deploy a website over SFTP, FTP or FTPS from VS Code, with the safety a live site needs:
